@@ -22,7 +22,9 @@ import { installedOver, NEW_INSTALL } from './on-installed';
 import patchDB from './patch-db';
 import { permissionDownloads } from './permissions';
 import { initOptions, kVersion, setOption } from './options';
-import sessionData, { flushSession, kScriptSizes, scriptSizes } from './session-data';
+import sessionData, {
+  flushSession, kScriptSizes, scriptSizes, setScriptSizes,
+} from './session-data';
 import storage, {
   S_CACHE, S_CODE, S_REQUIRE, S_SCRIPT, S_VALUE,
   S_CACHE_PRE, S_CODE_PRE, S_MOD_PRE, S_REQUIRE_PRE, S_SCRIPT_PRE, S_VALUE_PRE,
@@ -127,7 +129,7 @@ export async function initializeDatabase(reset) {
     dbKeys.clear();
     aliveScripts.length = 0;
     removedScripts.length = 0;
-    scriptSizes = {}; // eslint-disable-line no-import-assign
+    setScriptSizes({});
     for (const key in scriptMap) delete scriptMap[key];
     for (const key in scriptSiteVisited) delete scriptSiteVisited[key];
   }
@@ -269,8 +271,13 @@ export function getScriptById(id) {
   return scriptMap[id];
 }
 
+/**
+ * @param {number[]} [ids]
+ * @return {VMScript[]} only the scripts that still exist: an id can point to a script
+ * that a dashboard/editor/popup still lists after it was hard-deleted
+ */
 export function getScriptsByIdsOrAll(ids) {
-  return ids?.map(getScriptById) ?? [...aliveScripts, ...removedScripts];
+  return ids ? ids.map(getScriptById).filter(Boolean) : [...aliveScripts, ...removedScripts];
 }
 
 /** @return {?VMScript} */
@@ -470,14 +477,12 @@ export function notifyToOpenScripts(title, text, ids) {
 export async function getData({ id, ids, sizes }) {
   if (id) ids = [id];
   const res = {};
-  const scripts = ids
-    // Some ids shown in popup/editor may have been hard-deleted
-    ? getScriptsByIdsOrAll(ids).filter(Boolean)
-    : getScriptsByIdsOrAll();
+  const scripts = getScriptsByIdsOrAll(ids);
   scripts.forEach(inferScriptProps);
   res[kDownloads] = permissionDownloads;
   res[SCRIPTS] = scripts;
-  if (sizes) res.sizes = getSizes(ids);
+  // Sizes are matched to scripts by index, so they have to come from the same list
+  if (sizes) res.sizes = scripts.map(getScriptSize);
   if (!id) res.cache = await getIconCache(scripts);
   if (!id && sizes) res.sync = commands.SyncGetStates();
   return res;
@@ -515,24 +520,31 @@ async function getIconCache(scripts) {
   return res;
 }
 
+/** Sizes of an id that no longer exists, e.g. hard-deleted while a UI still lists it */
+const NO_SIZES = [0, 0, 0, 0, 0];
+
 /**
  * @param {number[]} [ids]
- * @return {number[][]}
+ * @return {number[][]} one row per id, all zeros for ids that don't exist, because
+ * callers read the reply by index (`const [sizes] = await GetSizes([id])`)
  */
 export function getSizes(ids) {
-  const scripts = getScriptsByIdsOrAll(ids);
-  return scripts.map(({
-    meta,
-    custom: { pathMap = {} },
-    props: { id },
-  }, i) => [
+  const scripts = ids ? ids.map(getScriptById) : getScriptsByIdsOrAll();
+  return scripts.map(getScriptSize);
+}
+
+/** @param {?VMScript} script */
+function getScriptSize(script) {
+  if (!script) return NO_SIZES;
+  const { meta, custom: { pathMap = {} }, props: { id } } = script;
+  return [
     // Same order as SIZE_TITLES and sizesPrefixRe
     scriptSizes[S_CODE_PRE + id] || 0,
-    deepSize(scripts[i]),
+    deepSize(script),
     scriptSizes[S_VALUE_PRE + id] || 0,
     meta.require.reduce(getSizeForRequires, { len: 0, pathMap }).len,
     Object.values(meta.resources).reduce(getSizeForResources, { len: 0, pathMap }).len,
-  ]);
+  ];
 }
 
 function getSizeForRequires(accum, url) {
@@ -579,6 +591,12 @@ export function checkRemove({ force } = {}) {
  */
 export async function updateScriptInfo(id, data) {
   const script = scriptMap[id];
+  // A toggle bumps the global clock so sync merges `config.enabled` like `position`:
+  // last syncer wins by comparing global `lastModified` with the remote meta timestamp.
+  if (data.config?.enabled != null
+  && getInt(script.config.enabled) !== getInt(data.config.enabled)) {
+    updateLastModified();
+  }
   for (const key in data) { // shallow merge
     if (script[key]) Object.assign(script[key], data[key]);
   }
@@ -656,6 +674,7 @@ export async function parseScript(src) {
   }
   props.lastModified = now;
   props.uuid = props.uuid || crypto.randomUUID();
+  const oldEnabled = getInt(config.enabled);
   // Overwriting inner data by `src`, deleting keys for which `src` specifies `null`
   for (const key of ['config', 'custom', 'props']) {
     const dst = script[key];
@@ -663,6 +682,11 @@ export async function parseScript(src) {
       if (srcVal == null) delete dst[srcKey];
       else dst[srcKey] = srcVal;
     });
+  }
+  // A toggle bumps the global clock so sync merges `config.enabled` like `position`.
+  if (src.config?.enabled != null
+  && oldEnabled !== getInt(config.enabled)) {
+    updateLastModified();
   }
   const pos = +src.position;
   if (pos) {
@@ -878,7 +902,7 @@ export async function vacuum(data) {
       status[key] = -1;
     }
   });
-  scriptSizes = sizes; // eslint-disable-line no-import-assign
+  setScriptSizes(sizes);
   if (__.MV3) flushSession(kScriptSizes, scriptSizes);
   getScriptsByIdsOrAll().forEach((script) => {
     const { meta, props } = script;

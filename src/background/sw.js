@@ -62,7 +62,7 @@ chrome.alarms.onAlarm.addListener(async ({ name }) => {
   } else if (name === kAlarmSync) {
     autoSync();
   } else if (name === kAlarmUpdate) {
-    autoUpdate();
+    await autoUpdate(true, true);
   } else if (name.startsWith(kNotifications)) {
     removeNotification(name.slice(kNotifications.length));
   }

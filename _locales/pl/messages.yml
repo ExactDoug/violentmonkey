@@ -1,6 +1,33 @@
+batchActionDisable:
+  description: Tooltip for batch disable (first click).
+  message: Wyłącz wszystkie skrypty
+batchActionDisableConfirm:
+  description: Tooltip for batch disable (confirm click).
+  message: Potwierdź wyłączenie wszystkich skryptów
+batchActionEnable:
+  description: Tooltip for batch enable (first click).
+  message: Włącz wszystkie skrypty
+batchActionEnableConfirm:
+  description: Tooltip for batch enable (confirm click).
+  message: Potwierdź włączenie wszystkich skryptów
+batchActionRemove:
+  description: Tooltip for batch remove (first click).
+  message: Usuń wszystkie skrypty
+batchActionRemoveConfirm:
+  description: Tooltip for batch remove (confirm click).
+  message: Potwierdź usunięcie wszystkich skryptów
+batchActionUpdate:
+  description: Tooltip for batch update (first click).
+  message: Zaktualizuj wszystkie skrypty
+batchActionUpdateConfirm:
+  description: Tooltip for batch update (confirm click).
+  message: Potwierdź aktualizację wszystkich skryptów
 buttonApply:
   description: Apply button on dialog that applies changes without closing the dialog.
   message: Zastosuj
+buttonApprove:
+  description: Button to approve a request.
+  message: Zatwierdź
 buttonCancel:
   description: Cancel button on dialog.
   message: Anuluj
@@ -22,6 +49,9 @@ buttonConfirmReinstallation:
 buttonDisable:
   description: Button to disable a script.
   message: Wyłącz
+buttonDisconnect:
+  description: Button to disconnect.
+  message: Rozłącz
 buttonDownloadThemes:
   description: Button in Violentmonkey settings for editor.
   message: Pobierz motywy
@@ -72,6 +102,9 @@ buttonOK:
 buttonRecycleBin:
   description: Button to list scripts in recycle bin.
   message: Kosz
+buttonReject:
+  description: Button to reject a request.
+  message: Odrzuć
 buttonRemove:
   description: Button to remove a script.
   message: Usuń
@@ -184,6 +217,13 @@ descScriptTemplate:
   message: >-
     Obsługiwane zmienne: <{{name}}>, <{{url}}>, <{{icon}}>, <{{date}}>,
     <{{date:format}}> w formacie zgodnym z MomentJS, np. <{{date:YYYY-MM-DD}}>.
+descSyncGitRepoPreexisting:
+  description: >-
+    Note explaining the repository must already exist; Violentmonkey never
+    creates it.
+  message: >-
+    Repozytorium musi już istnieć — Violentmonkey nigdy go za Ciebie nie utworzy
+    ani nie zainicjuje.
 disabledScriptsGroup:
   description: 'Used as "Disabled scripts: group"'
   message: grupuj
@@ -352,6 +392,9 @@ hintGrantless:
 hintInputURL:
   description: Hint for a prompt box to input URL of a user script.
   message: 'Wprowadź adres URL:'
+hintInvalidCron:
+  description: Error shown for an invalid five-field cron expression
+  message: Nieprawidłowe 5-polowe wyrażenie cron
 hintRecycleBin:
   description: Hint for recycle bin.
   message: Usunięte skrypty są wymienione tutaj i będą przechowywane przez 7 dni.
@@ -405,6 +448,7 @@ labelAutoReloadCurrentTabDisabled:
 labelAutoUpdate:
   description: Option to allow automatically checking scripts for updates
   message: Sprawdzaj aktualizacje skryptów co $1 dni; użyj 0, aby wyłączyć
+  touched: false
 labelBackup:
   description: Label of the import/export section in settings.
   message: Kopia zapasowa
@@ -435,6 +479,30 @@ labelComment:
 labelContributors:
   description: Label for link to contributors.
   message: Współtwórcy
+labelCronDaily:
+  description: Shortcut for a daily cron schedule.
+  message: codziennie
+labelCronDayOfMonth:
+  description: Label for the day-of-month field in a cron expression.
+  message: Dzień miesiąca
+labelCronDayOfWeek:
+  description: Label for the day-of-week field in a cron expression.
+  message: Dzień tygodnia
+labelCronHour:
+  description: Label for the hour field in a cron expression.
+  message: Godzina
+labelCronHourly:
+  description: Shortcut for an hourly cron schedule.
+  message: co godzinę
+labelCronMinute:
+  description: Label for the minute field in a cron expression.
+  message: Minuta
+labelCronMonth:
+  description: Label for the month field in a cron expression.
+  message: Miesiąc
+labelCronTwiceADay:
+  description: Shortcut for a cron schedule that runs twice a day.
+  message: dwa razy dziennie
 labelCurrentLang:
   description: Label of current language.
   message: 'Używany język: '
@@ -578,12 +646,52 @@ labelLineNumber:
 labelMatch:
   description: Label of @match rules.
   message: Reguły @match
+labelMcp:
+  description: Title of the MCP (Model Context Protocol) section in settings.
+  message: Dostęp agenta AI (MCP)
+labelMcpAll:
+  description: Checkbox that grants or revokes every listed tab at once.
+  message: Wszystkie
+labelMcpCapturing:
+  description: Tooltip of the icon shown for a granted tab whose logs are being captured.
+  message: Dzienniki są rejestrowane
+labelMcpClosed:
+  description: Shown when the MCP server rejected or closed the connection.
+  message: >-
+    Serwer MCP zamknął połączenie. Otwórz nowy adres URL połączenia, aby
+    spróbować ponownie.
+labelMcpConnected:
+  description: Status text for an MCP connection. $1 is the port number.
+  message: 'Serwer MCP na porcie $1: połączono'
+labelMcpConnecting:
+  description: Status text while connecting to an MCP server. $1 is the port number.
+  message: "Łączenie z\_serwerem MCP na porcie $1..."
+labelMcpGrantTitle:
+  description: Small title above the list of tabs that can be granted to an AI agent.
+  message: Zezwalaj na dostęp do karty
+labelMcpGuide:
+  description: Link text pointing to the MCP setup guide.
+  message: Dowiedz się, jak połączyć agenta AI
+labelMcpNoRequests:
+  description: Shown when no MCP server is connected and no request is pending.
+  message: Brak oczekujących żądań.
+labelMcpNoTabs:
+  description: >-
+    Shown when no open tab is a web page, so there is nothing an AI agent could
+    be granted.
+  message: Żadna strona internetowa nie jest otwarta.
+labelMcpPending:
+  description: Shown when an MCP server requests a connection. $1 is the port number.
+  message: "Serwer MCP na porcie $1 chce odczytać i\_edytować Twoje skrypty. Zatwierdź tylko wtedy, gdy to Ty go uruchomiłeś."
+labelMcpTabs:
+  description: Column header of the tab title in the MCP tab list.
+  message: Karty
 labelName:
   description: Label of script name.
   message: 'Nazwa skryptu:'
 labelNoFrames:
   description: Label of script @noframes properties in custom meta data.
-  message: 'Uruchom w ramkach:'
+  message: 'Uruchom w ramkach: '
 labelNoName:
   description: Text as the name of a script when no @name is assigned.
   message: Bez nazwy
@@ -601,9 +709,7 @@ labelNotifyUpdates:
   message: Powiadamiaj o aktualizacjach skryptów
 labelNotifyUpdatesGlobal:
   description: Option to prioritize global notification option over script's setting.
-  message: >-
-    Ignoruj ​​powiadomienia dla poszczególnych skryptów (zakładka „ustawienia” w
-    edytorze)
+  message: "Ignoruj ​​powiadomienia dla poszczególnych skryptów (karta „Ustawienia” w\_edytorze)"
 labelPageMenuCommands:
   description: Checkbox item in page context menu and option to enable script commands.
   message: Pokaż polecenia skryptu w menu strony
@@ -620,7 +726,7 @@ labelRelated:
   message: 'Powiązane linki: '
 labelRemovedAt:
   description: Label for the time when the script is removed.
-  message: 'Usunięto  $1 '
+  message: Usunięto $1
 labelReplace:
   description: Label for replace input in search box.
   message: 'Zamień na: '
@@ -672,6 +778,29 @@ labelSyncAutomatically:
 labelSyncDisabled:
   description: Label for option to disable sync service.
   message: Żaden
+labelSyncGitApiBase:
+  description: Label for the Git API base URL input (GitHub/GHES/Gitea/Forgejo).
+  message: 'Bazowy adres URL API: '
+labelSyncGitBranch:
+  description: Label for the Git branch input.
+  message: 'Gałąź:'
+labelSyncGitCreateMethod:
+  description: >-
+    Label for the Git file-creation-method select, matching the createMethod
+    option key.
+  message: 'Metoda tworzenia pliku:'
+labelSyncGitOwner:
+  description: Label for the Git repository owner input.
+  message: 'Właściciel:'
+labelSyncGitPathPrefix:
+  description: Label for the Git path-prefix input (folder within the repo).
+  message: 'Prefiks ścieżki:'
+labelSyncGitRepo:
+  description: Label for the Git repository name input.
+  message: 'Repozytorium:'
+labelSyncGitToken:
+  description: Label for the Git access token input.
+  message: 'Token dostępu:'
 labelSyncPassword:
   description: Label for input to hold password.
   message: 'Hasło:'
@@ -684,44 +813,56 @@ labelSyncRevoke:
   message: Unieważnij
 labelSyncS3AccessKeyId:
   description: Label for S3 access key ID input.
-  message: 'Identyfikator klucza dostępu:'
+  message: 'Identyfikator klucza dostępu: '
 labelSyncS3Bucket:
   description: Label for S3 bucket name input.
   message: 'Kontener: '
 labelSyncS3Endpoint:
   description: Label for custom S3-compatible endpoint URL input (leave blank for AWS).
-  message: 'Własny punkt końcowy:'
+  message: 'Własny punkt końcowy: '
 labelSyncS3Prefix:
   description: Label for S3 key prefix input (folder within the bucket).
-  message: 'Przedrostek klucza:'
+  message: 'Przedrostek klucza: '
 labelSyncS3Region:
   description: Label for S3 region input.
   message: 'Region: '
 labelSyncS3SecretAccessKey:
   description: Label for S3 secret access key input.
-  message: 'Tajny klucz dostępu:'
+  message: 'Tajny klucz dostępu: '
 labelSyncScriptStatus:
   description: Label for option to sync script status.
   message: Synchronizuj stan skryptu
 labelSyncServerUrl:
   description: Label for input to hold server URL.
-  message: 'Adres serwera:'
+  message: 'Adres URL serwera: '
 labelSyncService:
   description: Label for sync service select.
   message: Synchronizuj z
 labelSyncUsername:
   description: Label for input to hold username.
-  message: 'Nazwa użytkownika:'
+  message: 'Nazwa użytkownika: '
 labelTags:
   description: Label for custom tags. Don't translate @tag.
   message: '@tag / tagi'
 labelTheme:
   description: Label for the visual theme option.
-  message: 'Motyw:'
+  message: 'Motyw: '
 labelTranslator:
   description: Label of translator.
   message: 'Tłumacze: '
   touched: false
+labelUpdateCustom:
+  description: Option to enter a custom five-field cron expression for script update checks
+  message: Niestandardowe wyrażenie cron
+labelUpdateDaily:
+  description: Option to check for script updates every day at noon
+  message: Codziennie
+labelUpdateDisabled:
+  description: Option to disable automatic script update checks
+  message: Wyłączone
+labelUpdateSchedule:
+  description: Option to configure automatic script update checks
+  message: Sprawdź dostępność aktualizacji skryptów
 labelUpdateURL:
   description: Label of script @updateURL in custom meta data.
   message: 'Adres URL aktualizacji:'
@@ -780,13 +921,7 @@ menuExclude:
   message: Wyklucz...
 menuExcludeHint:
   description: Shown in popup menu after clicking "Exclude..." in script's "..." dropdown.
-  message: >-
-    Bieżąca karta zostanie automatycznie odświeżona, jeśli włączysz tę opcję w
-    ustawieniach ogólnych.
-
-    Aby zastosować zmiany we wszystkich innych kartach, odśwież je ręcznie.
-
-    Aby uzyskać większą elastyczność, użyj zakładki „Ustawienia” w edytorze.
+  message: "Bieżąca karta zostanie automatycznie odświeżona, jeśli włączysz tę opcję w\_ustawieniach ogólnych.\nAby zastosować zmiany we wszystkich innych kartach, odśwież je ręcznie.\nAby uzyskać większą elastyczność, użyj karty „Ustawienia” w\_edytorze."
 menuFeedback:
   description: >-
     Menu item in popup to open the selected script's feedback page. Please use a
@@ -915,6 +1050,9 @@ msgReinstallScripts:
     Notification body shown for a missing @require or other resource when
     running such scripts.
   message: 'Zapisz ponownie lub przeinstaluj te skrypty:'
+msgRestartToUpdate:
+  description: $1 is the old version, $2 is the new version.
+  message: "Należy ponownie uruchomić Violentmonkey, aby zakończyć aktualizację z\_wersji $1 do $2."
 msgSameCode:
   description: Shown inside the title when re-installing a script that's already installed.
   message: (kod jest taki sam)
@@ -956,6 +1094,11 @@ msgSyncReady:
   description: Message shown when sync will start soon.
   message: Synchronizacja rozpocznie się wkrótce...
   touched: false
+msgSyncRepoNotFound:
+  description: >-
+    Message shown when the configured Git repository was not found, or the token
+    can't access it. Violentmonkey never creates it automatically.
+  message: "Nie znaleziono repozytorium. Najpierw je utwórz, a\_następnie upewnij się, że Twój token ma do niego dostęp."
 msgSyncing:
   description: Message shown when sync is in progress.
   message: Trwa synchronizacja...
@@ -964,13 +1107,7 @@ msgSyntaxError:
   message: Błąd składni?
 msgTardyMatch:
   description: Shown in popup for scripts that missed their chance to run.
-  message: >-
-    Skrypt nie istniał lub nie pasował do bieżącego adresu URL w momencie
-    ładowania strony. Dzieje się tak na stronach typu Single-Page Application
-    (SPA), takich jak Facebook lub Instagram, gdzie nawigacja odbywa się bez
-    przeładowania strony. Odśwież kartę by uruchomić skrypt albo zastosuj @match
-    dla całej strony i wykrywaj zmiany za pomocą MutationObserver lub
-    window.navigation API.
+  message: "Skrypt nie istniał lub nie pasował do bieżącego adresu URL w\_momencie ładowania strony. Dzieje się tak na stronach typu Single-Page Application (SPA), takich jak Facebook lub Instagram, gdzie nawigacja odbywa się bez przeładowania strony. Odśwież kartę, aby uruchomić skrypt albo zastosuj @match dla całej strony i\_wykrywaj zmiany za pomocą API MutationObserver lub window.navigation."
 msgUpdated:
   description: Message shown when a script is updated/reinstalled.
   message: Skrypt zaktualizowany.
@@ -1016,7 +1153,7 @@ optionPopupShowDisabled:
   touched: false
 optionShowEnabledFirst:
   description: Option to show enabled scripts first in alphabetical order.
-  message: Pokaź najpierw włączone skrypty
+  message: Pokaż najpierw włączone skrypty
 optionUiTheme:
   description: Label for the theme selector in Advanced settings.
   message: 'Motyw interfejsu:'
@@ -1087,7 +1224,7 @@ sideMenuInstalled:
   message: Zainstalowane skrypty
 sideMenuScripts:
   description: 'Side menu: Scripts'
-  message: Scripts
+  message: Skrypty
 sideMenuSettings:
   description: 'Side menu: Settings'
   message: Ustawienia
@@ -1142,6 +1279,19 @@ titleSearchHintV2:
 
     * Wyrażenia regularne: <code>/\w+?/</code>, <code>/\w+?/gi</code>,
     <code>name:/\w+?/</code>, <code>name+re:"\w+? with space"</code>
+titleSyncGitCreateMethod:
+  description: >-
+    Hover title for the Git file-creation-method select, explaining when to
+    change it.
+  message: >-
+    Jeśli synchronizacja nie powiedzie się podczas pierwszego tworzenia pliku,
+    spróbuj użyć drugiej metody.
+titleSyncGitPathPrefix:
+  description: Hover title for the Git path-prefix input, clarifying what it does.
+  message: "Synchronizuj z\_tym podkatalogiem repozytorium zamiast z\_jego katalogiem głównym. Opcjonalne."
+titleSyncGitToken:
+  description: Hover title for the Git access token input, clarifying required permissions.
+  message: "Wymaga uprawnień do odczytu i\_zapisu zawartości repozytorium (repozytorium musi już istnieć)."
 toggleInjection:
   description: Label for a keyboard shortcut.
   message: Przełącz tryb wstrzykiwania skryptu użytkownika

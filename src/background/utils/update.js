@@ -1,14 +1,17 @@
 import { compareVersion, getScriptName, getScriptUpdateUrl, i18n, trueJoin } from '@/common';
 import {
-  __CODE, FETCH_OPTS, METABLOCK_RE, NO_CACHE, TIMEOUT_24HOURS, TIMEOUT_MAX,
+  __CODE, FETCH_OPTS, METABLOCK_RE, NO_CACHE, TIMEOUT_MAX,
 } from '@/common/consts';
+import {
+  getMissedCronTime, getNextCronTime, normalizeUpdateCron,
+} from '@/common/cron';
 import broadcast from './broadcast';
 import { fetchResources, getScriptById, getScripts, notifyToOpenScripts, parseScript } from './db';
 import { addOwnCommands, init } from './init';
 import { parseMeta } from './script';
 import { kAlarmUpdate } from './session-data';
 import { getOption, hookOptions, setOption } from './options';
-import { kUpdateEnabledScriptsOnly } from '@/common/options-defaults';
+import { kUpdateCron, kUpdateEnabledScriptsOnly } from '@/common/options-defaults';
 import { requestNewer } from './storage-fetch';
 
 const processes = {};
@@ -18,10 +21,14 @@ const FAST_CHECK = {
   headers: { Accept: 'text/x-userscript-meta,*/*' },
 };
 const kChecking = 'checking';
+const UPDATE_START_DELAY = 20e3;
 let autoUpdateTimer;
+let scheduledAt;
+let lastSchedule = '';
+let autoUpdateTask = Promise.resolve();
 
-init.then(autoUpdate);
-hookOptions(changes => (changes = changes.autoUpdate) != null && autoUpdate(changes));
+init.then(() => autoUpdate());
+hookOptions(changes => (changes = changes[kUpdateCron]) != null && autoUpdate());
 
 /** @namespace commands */
 addOwnCommands({
@@ -58,6 +65,7 @@ async function checkUpdate({ ids, force, [AUTO]: auto } = {}) {
     [FETCH_OPTS]: {
       ...NO_CACHE,
       [MULTI]: auto ? AUTO : isAll,
+      ...(auto && { updateLastCheck: getOption('lastUpdate') }),
     },
   };
   const jobs = scripts.map(script => {
@@ -79,7 +87,11 @@ async function checkUpdate({ ids, force, [AUTO]: auto } = {}) {
     );
   }
   if (isAll) setOption('lastUpdate', Date.now());
-  if (auto && __.MV3) autoUpdateTimer = 0;
+  if (__.DEBUG) console.info('update check finished', {
+    auto,
+    scripts: scripts.length,
+    updated: results.filter(r => r === true).length,
+  });
   return results.reduce((num, r) => num + (r === true), 0);
 }
 
@@ -118,15 +130,16 @@ async function downloadUpdate(script, urls, opts) {
   let errorMessage;
   const { meta, props: { id } } = script;
   const [downloadURL, updateURL] = urls;
+  const fetchOpts = opts[FETCH_OPTS] || opts;
   const update = {};
   const result = { update, where: { id } };
   announce(i18n('msgCheckingForUpdate'));
   try {
     if (opts.force) {
       announceUpdate();
-      return (await requestNewer(downloadURL || updateURL, opts)).data;
+      return (await requestNewer(downloadURL || updateURL, fetchOpts)).data;
     }
-    const { data } = await requestNewer(updateURL, { ...FAST_CHECK, ...opts }) || {};
+    const { data } = await requestNewer(updateURL, { ...FAST_CHECK, ...fetchOpts }) || {};
     const { version, [__CODE]: metaStr } = data ? parseMeta(data, { retMetaStr: true }) : {};
     if (compareVersion(meta.version, version) >= 0) {
       announce(i18n('msgNoUpdate'), { [kChecking]: false });
@@ -140,7 +153,7 @@ async function downloadUpdate(script, urls, opts) {
       announceUpdate();
       return downloadURL === updateURL && metaStr.trim() !== data.trim()
         ? data
-        : (await requestNewer(downloadURL, opts)).data;
+        : (await requestNewer(downloadURL, fetchOpts)).data;
     }
   } catch (error) {
     if (__.DEBUG) console.error(error);
@@ -169,27 +182,85 @@ function canNotify(script) {
     : script.config.notifyUpdates ?? allowed;
 }
 
-export async function autoUpdate(val) {
-  const interval = getUpdateInterval(val);
-  if (__.MV3 && val != null) {
-    await chrome.alarms.clear(kAlarmUpdate);
-    if (val) await chrome.alarms.create(kAlarmUpdate, { periodInMinutes: interval / 60e3 });
-  }
-  if (!interval || __.MV3 && autoUpdateTimer/* reentry from onAlarm */) {
+export function autoUpdate(runNow = false, forceRun = false) {
+  autoUpdateTask = autoUpdateTask
+    .then(async () => {
+      if (init) await init;
+      return runNow ? runScheduledUpdate(forceRun) : scheduleAutoUpdate();
+    })
+    .catch(err => {
+      if (__.DEBUG) console.error('update scheduler', err);
+    });
+  return autoUpdateTask;
+}
+
+async function runScheduledUpdate(forceRun) {
+  const expression = getUpdateSchedule();
+  if (!expression) return;
+  // An alarm is only worth acting on while the schedule is behind lastUpdate.
+  // A stale or duplicated alarm therefore reschedules instead of re-checking.
+  if (!getMissedCronTime(expression, getOption('lastUpdate'))) {
+    await scheduleAutoUpdate(true);
     return;
   }
-  let elapsed = Date.now() - getOption('lastUpdate');
-  if (elapsed >= interval) {
-    // Wait on startup for things to settle and after unsuspend for network reconnection
-    autoUpdateTimer = setTimeout(checkUpdate, 20e3, { [AUTO]: true });
-    elapsed = 0;
+  if (!forceRun && scheduledAt != null && Date.now() + 1000 < scheduledAt) {
+    await scheduleAutoUpdate();
+    return;
   }
-  if (!__.MV3) {
-    clearTimeout(autoUpdateTimer);
-    autoUpdateTimer = setTimeout(autoUpdate, Math.min(TIMEOUT_MAX, interval - elapsed));
+  scheduledAt = null;
+  if (__.DEBUG) console.info('update check started', expression);
+  try {
+    await checkUpdate({ [AUTO]: true });
+  } finally {
+    await scheduleAutoUpdate(true);
   }
 }
 
-export function getUpdateInterval(val = getOption('autoUpdate')) {
-  return (+val || 0) * TIMEOUT_24HOURS;
+async function scheduleAutoUpdate(skipCurrent = false) {
+  await clearAutoUpdate();
+  const expression = getUpdateSchedule();
+  if (!expression) return;
+  const now = Date.now();
+  const next = getNextCronTime(expression, now, !skipCurrent);
+  if (next == null) {
+    if (__.DEBUG) console.error('update schedule has no future occurrence', expression);
+    return;
+  }
+  // An occurrence that elapsed while the browser was off or asleep is caught
+  // up right after startup, rather than being skipped for a whole period.
+  const missed = !skipCurrent && getMissedCronTime(expression, getOption('lastUpdate'), now);
+  const target = missed != null ? now + UPDATE_START_DELAY : next;
+  scheduledAt = target;
+  if (__.MV3) {
+    await chrome.alarms.create(kAlarmUpdate, { when: target });
+  } else {
+    autoUpdateTimer = setTimeout(
+      () => autoUpdate(true),
+      Math.min(TIMEOUT_MAX, target - Date.now()),
+    );
+  }
+  if (__.DEBUG) console.info('update scheduled', {
+    expression,
+    next: new Date(target).toISOString(),
+    ...(missed != null && { missed: new Date(missed).toISOString() }),
+  });
+}
+
+async function clearAutoUpdate() {
+  scheduledAt = null;
+  if (__.MV3) {
+    await chrome.alarms.clear(kAlarmUpdate);
+  } else {
+    clearTimeout(autoUpdateTimer);
+    autoUpdateTimer = 0;
+  }
+}
+
+function getUpdateSchedule() {
+  try {
+    lastSchedule = normalizeUpdateCron(getOption(kUpdateCron));
+  } catch (err) {
+    if (__.DEBUG) console.error('invalid update schedule', err);
+  }
+  return lastSchedule;
 }

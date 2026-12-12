@@ -2,6 +2,7 @@ import * as bridge from './bridge';
 import { GM_API_CTX } from './gm-api';
 import { makeGmApiWrapper } from './gm-api-wrapper';
 import './gm-values';
+import { reportLog, setLogCapture } from './logs';
 import './notifications';
 import './requests';
 import './tabs';
@@ -19,10 +20,10 @@ VMInitInjection = (invokeHost, console) => {
   if (PAGE_MODE_HANDSHAKE) {
     window::on(PAGE_MODE_HANDSHAKE + '*', e => {
       e = e::getDetail();
-      bridge.post = bindEvents(e[0], e[1], bridge.onHandle); // eslint-disable-line no-import-assign
+      bridge.setPost(bindEvents(e[0], e[1], bridge.onHandle));
     }, { __proto__: null, once: true, capture: true });
     window::fire(new SafeCustomEvent(PAGE_MODE_HANDSHAKE));
-    bridge.mode = PAGE; // eslint-disable-line no-import-assign
+    bridge.setMode(PAGE);
     bridge.addHandlers({
       /** @this {Node} contentWindow */
       WriteVault(id) {
@@ -37,12 +38,12 @@ VMInitInjection = (invokeHost, console) => {
       /** @this {GMContext} */
       GM_API_CTX.GM_log = function (...args) {
         bridge.post('Log', ['log', safeConcat([`[${this.displayName}]`], args)]);
+        reportLog(this, args);
       };
     }
   } else {
-    bridge.mode = CONTENT; // eslint-disable-line no-import-assign
-    bridge.post = (cmd, data, node) => // eslint-disable-line no-import-assign
-      invokeHost({ cmd, data, node }, CONTENT);
+    bridge.setMode(CONTENT);
+    bridge.setPost((cmd, data, node) => invokeHost({ cmd, data, node }, CONTENT));
     global.browser = global.chrome = undefined;
     logging = console; // eslint-disable-line no-global-assign
     return (cmd, data, realm, node) => {
@@ -84,11 +85,13 @@ bridge.addHandlers({
   /**
    * @param {VMInjection.Info} info
    * @param {VMInjection.Script[]} items
+   * @param {boolean} logCapture - decided by the host at injection time
    */
-  ScriptData({ info, items }) {
+  ScriptData({ info, items, logCapture }) {
     if (info) {
       assign(bridge.info, info);
     }
+    setLogCapture(logCapture);
     const toRunNow = [];
     for (const script of items) {
       const { id, key } = script;

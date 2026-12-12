@@ -110,7 +110,6 @@ jobs:
           path: .
 
       - name: Publish to AMO
-        continue-on-error: true
         env:
           AMO_KEY: ${{ secrets.AMO_KEY }}
           AMO_SECRET: ${{ secrets.AMO_SECRET }}
@@ -126,19 +125,14 @@ jobs:
             echo Publish listed version
           fi
           if ! node scripts/amo-upload.mjs 2>"$TEMP_DIR/stderr.log"; then
-            export ERROR=$(cat "$TEMP_DIR/stderr.log" 2>/dev/null || true)
-            ERROR="${ERROR:-AMO publish failed}"
-            echo "$ERROR"
+            export ERROR=1
+            export MESSAGE=$(cat "$TEMP_DIR/stderr.log" 2>/dev/null || true)
+            MESSAGE="${MESSAGE:-AMO publish failed}"
+            echo "$MESSAGE"
           fi
           export TARGET=AMO
+          export MESSAGE="${MESSAGE:-The release is pending review.}"
           node scripts/notify-release.mjs
-
-      - name: Upload AMO asset
-        if: success() || failure()
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          node -e 'import("./scripts/release-helper.mjs").then(({ uploadAssets }) => uploadAssets())';
 
   publish-cws:
     name: Publish to Chrome Web Store
@@ -161,10 +155,7 @@ jobs:
           path: .
 
       - name: Publish to CWS
-        continue-on-error: true
         env:
-          EXTENSION_ID_BETA: opokoaglpekkimldnlggpoagmjegichg
-          EXTENSION_ID_RELEASE: jinjaccalgpekkimldnlggpoagmjegichg
           PUBLISHER_ID: ${{ secrets.CWS_PUBLISHER_ID }}
           CLIENT_ID: ${{ secrets.CWS_CLIENT_ID }}
           CLIENT_SECRET: ${{ secrets.CWS_CLIENT_SECRET }}
@@ -173,20 +164,19 @@ jobs:
           set -x
           if [ "$PRERELEASE" != "true" ]; then
             echo Publish release
-            CWS_EXT_ID=$EXTENSION_ID_RELEASE
             CWS_SOURCE=$ASSETS_DIR/$ASSET_CWS_ZIP
           else
             echo Publish prerelease
-            CWS_EXT_ID=$EXTENSION_ID_BETA
             CWS_SOURCE=$TEMP_DIR/$ASSET_CWS_BETA_ZIP
           fi
           if ! npx chrome-webstore-upload-cli@4 --extension-id $CWS_EXT_ID --source $CWS_SOURCE 2>"$TEMP_DIR/stderr.log"; then
-            export ERROR=$(cat "$TEMP_DIR/stderr.log" 2>/dev/null || true)
-            ERROR="${ERROR:-CWS publish failed}"
-            echo "$ERROR"
+            export ERROR=1
+            export MESSAGE=$(cat "$TEMP_DIR/stderr.log" 2>/dev/null || true)
+            MESSAGE="${MESSAGE:-CWS publish failed}"
+            echo "$MESSAGE"
 
             # Ignore pending review error: "❌ You may not edit or publish an item that is in review."
-            if [[ "$ERROR" == *"is in review"* ]]; then
+            if [[ "$MESSAGE" == *"is in review"* ]]; then
               echo "::warning::PENDING_REVIEW: skipping CWS publish notification"
               exit 0
             fi
@@ -214,20 +204,17 @@ jobs:
           name: build-outputs
           path: .
 
-      - uses: denoland/setup-deno@v2
-        with:
-          deno-version: v2.x
-
       - name: Publish to Edge
         env:
           EDGE_CLIENT_ID: ${{ secrets.EDGE_CLIENT_ID }}
           EDGE_API_KEY: ${{ secrets.EDGE_API_KEY }}
           EDGE_PRODUCT_ID: ${{ secrets.EDGE_PRODUCT_ID }}
         run: |
-          if ! deno run -A https://raw.githubusercontent.com/violentmonkey/publish-edge-ext/main/main.ts $ASSETS_DIR/$ASSET_ZIP 2>"$TEMP_DIR/stderr.log"; then
-            export ERROR=$(cat "$TEMP_DIR/stderr.log" 2>/dev/null || true)
-            ERROR="${ERROR:-Edge publish failed}"
-            echo "$ERROR"
+          if ! node scripts/edge-upload.mjs $ASSETS_DIR/$ASSET_CWS_ZIP 2>"$TEMP_DIR/stderr.log"; then
+            export ERROR=1
+            export MESSAGE=$(cat "$TEMP_DIR/stderr.log" 2>/dev/null || true)
+            MESSAGE="${MESSAGE:-Edge publish failed}"
+            echo "$MESSAGE"
           fi
           export TARGET=Edge
           node scripts/notify-release.mjs
@@ -268,7 +255,7 @@ jobs:
           node -e 'import("./scripts/release-helper.mjs").then(({ uploadAssets }) => uploadAssets())';
 
       - name: Update CRX manifest on updates branch
-        uses: JamesIves/github-pages-deploy-action@4.1.0
+        uses: JamesIves/github-pages-deploy-action@v4
         with:
           branch: updates
           folder: ${{ env.TEMP_DIR }}/updates
