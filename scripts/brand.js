@@ -56,8 +56,14 @@ function assertUrlsIntact(before, where) {
 /** Recursively rebrand every `message` field of a Chrome messages.json. */
 function rebrandMessages(data, where) {
   let changed = 0;
-  for (const entry of Object.values(data)) {
-    if (entry && typeof entry.message === 'string'
+  for (const [key, entry] of Object.entries(data)) {
+    if (key === 'extName' && entry && typeof entry.message === 'string') {
+      // The translated product name may not contain the Latin upstream name.
+      if (entry.message !== name) {
+        entry.message = name;
+        changed += 1;
+      }
+    } else if (entry && typeof entry.message === 'string'
       && entry.message.includes(upstreamName)) {
       assertUrlsIntact(entry.message, where);
       entry.message = rebrandString(entry.message);
@@ -135,4 +141,5 @@ async function rebrand() {
 Object.defineProperty(rebrand, 'name', { value: 'rebrand' });
 
 exports.rebrand = rebrand;
+exports.rebrandMessages = rebrandMessages;
 exports.rebrandString = rebrandString;
