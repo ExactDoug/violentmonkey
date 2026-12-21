@@ -27,6 +27,25 @@ declare interface GMContext {
   displayName: string;
 }
 
+declare type GMMcpReport = (value: unknown, options?: { error?: string }) => Promise<void>;
+declare interface GMMcpHandler {
+  description?: string;
+  /** JSON Schema shown to the agent as a hint; the handler validates its own params. */
+  inputSchema?: { [key: string]: PlainJSONValue };
+  /** Settles the call with its return value or thrown error. */
+  handle(call: { params: PlainJSONValue; report: GMMcpReport }): unknown;
+}
+declare interface GMMcp {
+  /** Merges handlers by name. Resolves to a function that removes the handlers it added. */
+  register(handlers: { [name: string]: GMMcpHandler }): Promise<() => Promise<void>>;
+  /** Reports a result that is not tied to a call. */
+  report: GMMcpReport;
+}
+declare const GM_mcp: GMMcp;
+declare namespace GM {
+  const mcp: GMMcp;
+}
+
 /**
  * GM_xmlhttpRequest paraphernalia
  */
@@ -38,16 +57,17 @@ declare namespace GMReq {
   interface BG {
     cb: (data: GMReq.Message.BGAny) => Promise<void>;
     cbe: (err: string|Error) => Promise<void>;
-    /** use browser's `Cookie` header */
-    cookie?: boolean;
-    /** allow Set-Cookie header to affect browser */
-    'set-cookie'?: boolean;
+    /** URL origin for `Cookie` and `Set-Cookie` headers */
+    cookie?: string;
+    cookieErr?: boolean;
+    cookieErrMap?: { [url: string]: boolean };
+    cookiePartition?: { topLevelSite?: string };
     coreId: string;
-    dl: boolean;
+    dl?: boolean | 'tab';
     dlEvents?: EventTypeMap;
     dlId?: number;
     /** Firefox-only workaround for CSP blocking a blob: URL */
-    fileName: string;
+    fileName?: string;
     frame: VMMessageTargetFrame;
     frameId: number;
     id: string;
@@ -63,7 +83,7 @@ declare namespace GMReq {
   }
   interface Content {
     chunks?: Uint8Array | string[];
-    fileName: string;
+    dl: boolean;
     realm: VMScriptInjectInto;
     /** Used to wait before dispatching events that follow an event that asynchrously imports a binary response */
     p?: Promise<Blob|ArrayBuffer>;
@@ -88,7 +108,7 @@ declare namespace GMReq {
       chunked: boolean;
       contentType: string;
       data: VMScriptResponseObject<any>;
-      dl?: boolean;
+      fileName?: string;
       id: string;
       type: EventType;
       upload: 0 | 1;
@@ -176,6 +196,7 @@ declare type VMBadgeData = {
 declare interface VMScript {
   config: {
     enabled: NumBool;
+    incognito?: NumBoolNull;
     removed: NumBool;
     httpOnly: NumBool;
     /** 2 = allow updates and local edits */
@@ -208,6 +229,7 @@ declare interface VMScript {
     runAt?: VMScriptRunAt;
     /** @since v2.36 */
     tag?: string[];
+    topLevelAwait?: boolean;
   };
   meta: {
     author?: string;
@@ -250,11 +272,12 @@ declare interface VMScript {
 }
 
 declare interface UIScriptCache {
+  allSites: boolean | null;
   code?: string;
   desc: string;
-  lowerName: string;
+  localeName: string;
   /** Name search result for highlighting the match */
-  mark?: RegExpExecArray;
+  marks?: RegExpExecArray[] & { tail: string };
   name: string;
   /** Search result grouping priority, 0: hide, 1: code, 2: desc, 3: tag, 4: name */
   show?: number;
@@ -271,6 +294,21 @@ declare interface UIScript extends VMScript {
   $canUpdate: 1 | -1 | void;
   safeIcon: string | null;
   noIcon: '' | null;
+}
+
+declare interface UIScriptPopup extends VMScript {
+  id: number;
+  excludes?: [string, {}];
+  failed: boolean;
+  grantless?: string;
+  more: boolean;
+  name: string;
+  pageUrl: string;
+  runs: boolean;
+  runAt?: number;
+  sizeNum: number;
+  syntax: boolean;
+  upd?: string;
 }
 
 declare interface VMScriptSourceOptions extends DeepPartial<Omit<VMScript, 'inferred'>> {
@@ -320,6 +358,9 @@ declare interface VMInjection extends VMInjectionDisabled, VMInjectionFlags {
   /** cache key for envDelayed, which also tells content bridge to expect envDelayed */
   more: string;
   nonce?: string;
+  /** Private per-document MCP channel, only sent to the content bridge.
+   * sessionId and pageId restore it after BFCache. */
+  mcp?: { token: string; sessionId: string; pageId: string };
   /** `page` mode will be necessary */
   page: boolean;
   scripts: VMInjection.Script[];
@@ -344,6 +385,7 @@ declare namespace VMInjection {
     require: StringMap;
     runAt: { [id: string]: RunAt };
     scripts: VMScript[];
+    size?: number;
     value: { [scriptId: string]: StringMap };
     valueIds: number[];
   }
@@ -395,6 +437,7 @@ declare namespace VMInjection {
     metaStr: (string|number)[];
     pathMap: StringMap;
     runAt?: RunAt;
+    size?: number;
     values?: StringMap;
   }
 }
@@ -460,6 +503,13 @@ declare type VMMessageTargetFrame = { frameId?: number } | { documentId?: string
  */
 declare type VMTopRenderMode = 0 | 1 | 2 | 3 | 4;
 
+declare type VMScriptSortMode = string
+  | 'exec' | 'exec-'
+  | 'alpha' | 'alpha-'
+  | 'author' | 'author-'
+  | 'update' | 'update-'
+  | 'visit' | 'visit-';
+
 declare var __: {
   BG: boolean,
   CODEMIRROR_THEMES: string;
@@ -469,7 +519,10 @@ declare var __: {
   EXT: boolean,
   MV3: boolean;
   INIT_FUNC_NAME: string;
-  INJECTED: string | false;
+  INJECTED: boolean;
+  OFFSCREEN: boolean;
+  /** e.g. /public/lib/ */
+  PUBLIC_LIB: string,
   SW: boolean;
   SW_CLIENT: boolean;
   SYNC_DROPBOX_CLIENT_ID: string,
@@ -479,6 +532,9 @@ declare var __: {
   SYNC_ONEDRIVE_CLIENT_ID: string,
   TEST: boolean,
   VM_VER: string,
+  VM_VER_COMMIT: string,
+  /** injected-web or zip-worker */
+  WEB: boolean,
 };
 
 declare const regex: import('regex').RegexTag<RegExp>;

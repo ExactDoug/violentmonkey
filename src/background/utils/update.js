@@ -1,17 +1,19 @@
-import { compareVersion, getScriptName, getScriptUpdateUrl, i18n, trueJoin } from '@/common';
+import { i18n } from '@/common';
 import {
-  __CODE, FETCH_OPTS, METABLOCK_RE, NO_CACHE, TIMEOUT_MAX,
+  __CODE, FETCH_OPTS, kAlarmUpdate, METABLOCK_RE, MULTI, NO_CACHE, TIMEOUT_MAX,
 } from '@/common/consts';
 import {
   getMissedCronTime, getNextCronTime, normalizeUpdateCron,
 } from '@/common/cron';
-import broadcast from './broadcast';
-import { fetchResources, getScriptById, getScripts, notifyToOpenScripts, parseScript } from './db';
-import { addOwnCommands, init } from './init';
-import { parseMeta } from './script';
-import { kAlarmUpdate } from './session-data';
-import { getOption, hookOptions, setOption } from './options';
 import { kUpdateCron, kUpdateEnabledScriptsOnly } from '@/common/options-defaults';
+import { getScriptName, getScriptUpdateUrl } from '@/common/script';
+import { trueJoin } from '@/common/string';
+import { compareVersion } from '@/common/util';
+import broadcast from './broadcast';
+import { fetchResources, getScriptById, notifyToOpenScripts, parseScript } from './db';
+import { addOwnCommands, init } from './init';
+import { aliveScripts, parseMeta } from './script';
+import { getOption, hookOptions, setOption } from './options';
 import { requestNewer } from './storage-fetch';
 
 const processes = {};
@@ -52,9 +54,10 @@ addOwnCommands({
  * @param {boolean} [_.force] - force (ignore checks)
  * @return {Promise<number>} number of updated scripts
  */
-async function checkUpdate({ ids, force, [AUTO]: auto } = {}) {
+async function checkUpdate({ ids, force, auto } = {}) {
   const isAll = auto || !ids;
-  const scripts = isAll ? getScripts() : ids.map(getScriptById).filter(Boolean);
+  const scripts = isAll ? aliveScripts : ids.map(getScriptById).filter(Boolean);
+  const scriptsNum = __.DEBUG && scripts.length;
   const urlOpts = {
     all: true,
     allowedOnly: isAll,
@@ -64,7 +67,7 @@ async function checkUpdate({ ids, force, [AUTO]: auto } = {}) {
     force,
     [FETCH_OPTS]: {
       ...NO_CACHE,
-      [MULTI]: auto ? AUTO : isAll,
+      [MULTI]: auto ? 'auto' : isAll,
       ...(auto && { updateLastCheck: getOption('lastUpdate') }),
     },
   };
@@ -89,7 +92,7 @@ async function checkUpdate({ ids, force, [AUTO]: auto } = {}) {
   if (isAll) setOption('lastUpdate', Date.now());
   if (__.DEBUG) console.info('update check finished', {
     auto,
-    scripts: scripts.length,
+    scripts: scriptsNum,
     updated: results.filter(r => r === true).length,
   });
   return results.reduce((num, r) => num + (r === true), 0);
@@ -197,9 +200,10 @@ export function autoUpdate(runNow = false, forceRun = false) {
 async function runScheduledUpdate(forceRun) {
   const expression = getUpdateSchedule();
   if (!expression) return;
-  // An alarm is only worth acting on while the schedule is behind lastUpdate.
-  // A stale or duplicated alarm therefore reschedules instead of re-checking.
-  if (!getMissedCronTime(expression, getOption('lastUpdate'))) {
+  // A stale or duplicated alarm reschedules instead of re-checking, but only
+  // when there is a previous check time to compare against.
+  const lastUpdate = getOption('lastUpdate');
+  if (lastUpdate && !getMissedCronTime(expression, lastUpdate)) {
     await scheduleAutoUpdate(true);
     return;
   }
@@ -210,7 +214,7 @@ async function runScheduledUpdate(forceRun) {
   scheduledAt = null;
   if (__.DEBUG) console.info('update check started', expression);
   try {
-    await checkUpdate({ [AUTO]: true });
+    await checkUpdate({ auto: true });
   } finally {
     await scheduleAutoUpdate(true);
   }

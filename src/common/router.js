@@ -1,13 +1,22 @@
 import { reactive } from 'vue';
-import { loadQuery } from '@/common';
+import { i18n } from '.';
 import { showConfirmation } from '@/common/ui';
-import { i18n } from './util';
+import { loadQuery } from './string';
 
-const stack = [];
-export const route = reactive(/** @type {VMRoute} */{});
-export const lastRoute = () => stack[stack.length - 1] || {};
+const nav = window.navigation;
+const stack = !__.MV3 && !nav && [];
+export const route = /** @type {VMRoute} */reactive({});
+export const lastHash = () => stack
+  ? stack[stack.length - 1]
+  : nav.entries()[nav.currentEntry.index - 1]?.url.replace(/^[^#]+#?/, '');
 
 updateRoute();
+// ❗No events will fire if navigator.userActivation.hasBeenActive is false e.g. when the popup
+// opens an editor and the user presses Esc immediately without clicking/typing anything.
+// ❗popstate should be the first to ensure hashchange listeners see the correct lastHash.
+if (stack) addEventListener('popstate', () => stack.pop());
+addEventListener('hashchange', () => updateRoute(), false);
+addEventListener('pageshow', e => e.persisted && updateRoute());
 
 function updateRoute(noConfirm) {
   const hash = location.hash.slice(1);
@@ -24,7 +33,7 @@ function updateRoute(noConfirm) {
       hash,
       pathname,
       paths: pathname.split('/'),
-      query: loadQuery(search),
+      query: search ? loadQuery(search) : {},
     });
   } else if (route.hash !== hash) {
     // restore the pinned route
@@ -33,19 +42,14 @@ function updateRoute(noConfirm) {
   }
 }
 
-// popstate should be the first to ensure hashchange listeners see the correct lastRoute
-addEventListener('popstate', () => stack.pop());
-addEventListener('hashchange', () => updateRoute(), false);
-addEventListener('pageshow', e => e.persisted && updateRoute());
-
 export function setRoute(hash, replace, noConfirm) {
-  let hashString = `${hash}`;
-  if (hashString[0] !== '#') hashString = `#${hashString}`;
+  if (!hash) hash = location.href.split('#')[0];
+  else if (hash[0] !== '#') hash = '#' + hash;
   if (replace) {
-    history.replaceState('', null, hashString);
+    history.replaceState('', '', hash);
   } else {
-    stack.push(Object.assign({}, route));
-    history.pushState('', null, hashString);
+    if (stack) stack.push(route.hash);
+    history.pushState('', '', hash);
   }
   updateRoute(noConfirm);
 }

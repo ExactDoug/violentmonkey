@@ -25,24 +25,24 @@
             <div class="ellipsis" v-text="scriptName"/>
           </h1>
           <div class="flex">
-            <tooltip :content="i18n('editNavCode')" class="abs-center" placement="right">
+            <span v-tooltip.right="i18n('editNavCode')" class="abs-center">
               <icon name="code"/>
-            </tooltip>
+            </span>
             <span class="ellipsis" v-text="info.url ? decodeURIComponent(info.url) : '...'"/>
           </div>
           <a v-for="([url, icon, title]) in icons" :key="icon"
              class="flex" target="_blank" :href="url">
-            <tooltip :content="title" class="abs-center" placement="right">
+            <span v-tooltip.right="title" class="abs-center">
               <icon :name="icon"/>
-            </tooltip>
+            </span>
             <span class="ellipsis" v-text="decodeURIComponent(url)"/>
           </a>
           <p class="descr" v-text="descr"/>
           <div class="lists flex flex-wrap" :data-collapsed="!listsShown">
             <div class="toggle abs-center" @click="listsShown = !listsShown">
-              <tooltip :content="i18n('msgShowHide')" placement="bottom" align="left" v-if="lists">
+              <span v-tooltip.bottom.start="i18n('msgShowHide')" v-if="lists">
                 <icon name="info"/>
-              </tooltip>
+              </span>
             </div>
             <dl v-for="(list, name) in lists" :key="name"
                 :data-type="name" :hidden="!list.length" tabindex="0">
@@ -51,49 +51,53 @@
             </dl>
           </div>
           <div v-if="!script && message" v-text="message" class="warning"/>
+          <div v-if="script" v-text="formattedSize"/>
         </div>
       </div>
       <div class="flex" v-if="script">
         <div class="image flex">
           <img :src="safeIcon">
         </div>
-        <div class="actions flex flex-wrap ml-1c" ref="$buttons">
+        <div class="actions flex flex-wrap" ref="$buttons">
           <button
             id="confirm"
             :data-hotkey="hotkey[0]"
             v-text="_verb = reinstall ? i18n('reinstall') : i18n('install')"
             v-bind="_bind = {disabled: !installable, onclick: installScript}"/>
-          <button
+          <div>
+            <button
               id="+close" :data-verb="_verb" :data-hotkey="hotkey.close"
               v-text="i18n('buttonClose')" v-bind="_bind"/>
-          <setting-check
-              name="closeAfterInstall" ref="$close" class="btn-ghost"
+            <setting-check
+              name="closeAfterInstall" v-model="$close" class="btn-ghost"
               :class="{dim: hotkey.track || hotkey.edit}"
               :title="labelDefault"/>
-          <button
+          </div>
+          <div>
+            <button
               id="+edit" :data-verb="_verb" :data-hotkey="hotkey.edit"
               v-text="i18n('buttonEdit')" v-bind="_bind"/>
-          <setting-check
-              name="editAfterInstall" ref="$edit" class="btn-ghost"
+            <setting-check
+              name="editAfterInstall" v-model="$edit" class="btn-ghost"
               :title="labelDefault" :class="{dim: hotkey.track}"/>
+          </div>
           <template v-if="isLocal">
-            <button id="+track" @click="installScript"
+            <div>
+              <button id="+track" @click="installScript"
                     :data-hotkey="hotkey.track"
                     :disabled="!tracking && !installable && !installed"
                     v-text="tracking ? i18n('stopTracking') : `✚ ${i18n('trackEdits')}`"/>
-            <setting-check
-                name="trackLocalFile" ref="$track" class="btn-ghost" v-show="!tracking"
-                @change="trackLocalFile" :title="labelDefault"/>
-            <tooltip :content="i18n('reloadTabTrackHint')" v-show="tracking">
-              <label class="setting-check">
-                <input type="checkbox" v-model="reloadTab">
-                <span v-text="i18n('reloadTab')" />
-              </label>
-            </tooltip>
+              <setting-check
+                name="trackLocalFile" v-model="$track" class="btn-ghost" v-show="!tracking"
+                :title="labelDefault"/>
+            </div>
+            <span v-tooltip="i18n('reloadTabTrackHint')" v-show="tracking">
+              <setting-check v-model="reloadTab" :label="i18n('reloadTab')" />
+            </span>
           </template>
           <button v-text="i18n('buttonClose')" @click="closeTab"/>
           <div v-text="message" v-if="message" :title="error"
-               class="status stretch-self flex center-items ml-2"/>
+               class="status stretch-self flex center-items"/>
         </div>
       </div>
       <div class="warning" v-if="info.incognito" v-text="i18n('msgIncognitoChanges')"/>
@@ -104,7 +108,7 @@
         v-if="script"
         :value="script"
         class="abs-full"
-        :cm-options="cmOptions"
+        :cm-options="{ lineWrapping: true }"
         :commands
         :install="{ code, deps, url: info.url }"
       />
@@ -114,23 +118,25 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
-import Tooltip from 'vueleton/lib/tooltip';
-import {
-  debounce, getFullUrl, getLocaleString, getScriptHome, i18n, isRemote, makePause, sendCmdDirectly,
-  trueJoin,
-} from '@/common';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { vTooltip } from '@/common/ui/tooltip';
+import { debounce, i18n, isRemote, makePause, noop } from '@/common';
+import browser from '@/common/browser';
+import { cmdFetchSelf, FMT_SIZE_KB_MB, TAB_SCRIPTS } from '@/common/consts';
+import { extensionOptionsPage } from '@/common/consts-ext';
 import { keyboardService, isMacintosh } from '@/common/keyboard';
 import initCache from '@/common/cache';
 import { loadScriptIcon } from '@/common/load-script-icon';
+import { sendCmdDirectly } from '@/common/messaging';
 import { deepEqual, objectPick } from '@/common/object';
-import { route } from '@/common/router';
+import { getScriptHome } from '@/common/script';
+import { getFullUrl, getLocaleString, trueJoin } from '@/common/string';
 import { externalEditorInfoUrl } from '@/common/ui';
 import Icon from '@/common/ui/icon';
 import SettingCheck from '@/common/ui/setting-check';
 import VmExternals from '@/common/ui/externals';
+import { formatByteLength } from '@/common/util';
 
-const KEEP_INFO_DELAY = 5000;
 const RETRY_DELAY = 3000;
 const RETRY_COUNT = 2;
 const MAX_TITLE_NAME_LEN = 100;
@@ -145,10 +151,10 @@ const $edit = ref();
 const $track = ref();
 const $externals = ref();
 
-const cmOptions = ref({ lineWrapping: true });
 const code = ref('');
 const commands = ref({ close: closeTab });
 const deps = ref({}); // combines `require` and `resources` i.e. all actually loaded deps
+const iconSize = ref(0);
 const descr = ref('');
 const error = ref();
 const heading = ref(i18n('msgLoadingData'));
@@ -167,10 +173,25 @@ const sameCode = ref(false);
 const script = ref();
 const tracking = ref(false);
 
+const formattedSize = computed(() => {
+  const size = code.value.length;
+  const depsSize = (iconSize.value || 0)
+    + Object.values(deps.value).reduce((sum, v) => v ? sum + v.length : sum, 0);
+  const depsStr = !depsSize ? '' : ' + '
+    + formatByteLength(depsSize, FMT_SIZE_KB_MB) + ' @'
+    + [
+      requireUrls?.length && 'require',
+      resourceUrls?.length && 'resource',
+      iconSize.value && 'icon',
+    ]::trueJoin('/')
+    + ' = '
+    + formatByteLength(size + depsSize, FMT_SIZE_KB_MB);
+  return i18n('labelSize', formatByteLength(size, FMT_SIZE_KB_MB) + depsStr);
+});
 const hotkey = computed(() => ({
-  [isLocal.value && $track.value?.value ? 'track'
-    : $edit.value?.value ? 'edit'
-    : $close.value?.value ? 'close'
+  [isLocal.value && $track.value ? 'track'
+    : $edit.value ? 'edit'
+    : $close.value ? 'close'
     : 0
   ]: CONFIRM_HOTKEY
 }));
@@ -188,17 +209,15 @@ const icons = computed(() => {
 let fileHandle;
 /** @type {FileSystemObserver | false} */
 let fso;
-/** @type {chrome.runtime.Port} */
+/** @type {browser.runtime.Port} */
 let filePort;
 let filePortResolve;
-/** @type {boolean} */
-let filePortNeeded;
+let filePortTabId;
 let basicTitle;
 let cachedCodePromise;
 let stopResolve;
 let confirmedTime;
 let disposeList;
-let guard;
 /** @type {VM.ConfirmCache} */
 let infoVal;
 let lastScriptId;
@@ -207,14 +226,11 @@ let resourceCache, resourceUrls;
 let trackingPromise;
 
 onMounted(async () => {
-  const id = route.paths[0];
-  const key = `confirm-${id}`;
-  const FSH = 'fsh';
-  fileHandle = window[FSH];
-  Object.defineProperty(window, FSH, { set: loadNewFileHandle });
+  fileHandle = window.fsh;
+  Object.defineProperty(window, 'fsh', { set: loadNewFileHandle });
   infoVal = info.value = fileHandle
     ? { url: fileHandle._url || DROP_PREFIX + fileHandle.name }
-    : await sendCmdDirectly('CacheLoad', key) || false/* for `info.XXX` in the template */;
+    : Object.fromEntries(new URLSearchParams(location.hash.slice(1)));
   if (!infoVal) {
     closeTab();
     return;
@@ -229,17 +245,23 @@ onMounted(async () => {
     return;
   }
   if (!fileHandle) {
-    filePortNeeded = infoVal.ff >= 68 && infoVal.url.startsWith('file:');
-    cachedCodePromise = sendCmdDirectly('CachePop', infoVal.url);
-    guard = setInterval(sendCmdDirectly, KEEP_INFO_DELAY, 'CacheHit', { key });
+    const { url } = infoVal;
+    if (IS_FIREFOX >= 68 && url.startsWith('file:')) {
+      filePortTabId = +infoVal.tabId;
+      if (filePortTabId >= 0) browser.tabs.get(filePortTabId).catch(noop)
+        .then(tab => tab?.url !== url && closeTab());
+    }
+    cachedCodePromise = sendCmdDirectly('CachePop', url);
   }
+  watch($track, trackLocalFile);
   await initScript();
   initKeys();
 });
 
 async function initScript() {
-  await loadData();
-  if (!await parseMeta()) return;
+  if (!await loadData() || !await parseMeta()) {
+    return;
+  }
   await Promise.all([
     checkSameCode(),
     (async () => {
@@ -264,7 +286,6 @@ function initKeys() {
 }
 
 onBeforeUnmount(() => {
-  clearInterval(guard);
   disposeList?.forEach(dispose => dispose());
 });
 
@@ -275,17 +296,20 @@ async function loadNewFileHandle(fh) {
   await nextTick();
   fileHandle = fh;
   infoVal = info.value = { url: fh._url || DROP_PREFIX + fh.name };
+  deps.value = {};
+  iconSize.value = 0;
+  requireUrls = resourceUrls =
   error.value = safeIcon.value = message.value = requireCache = resourceCache = null;
   await initScript();
   if (!disposeList) initKeys();
 }
 async function loadData(changedOnly) {
   installable.value = false;
-  const newCode = filePortNeeded
+  const newCode = IS_FIREFOX && filePortTabId >= 0
     ? await new Promise(pingFilePort)
     : await getScript(infoVal.url);
   if (newCode == null || changedOnly && code.value === newCode) {
-    throw 0;
+    return;
   }
   const cm = $externals.value?.$code.cm;
   const lines = cm && newCode.split(/\r?\n/);
@@ -298,6 +322,7 @@ async function loadData(changedOnly) {
     cm.setCursor(i);
     cm.scrollIntoView(null, cm.display.lastWrapHeight / 3);
   }
+  return true;
 }
 async function parseMeta() {
   const res = await sendCmdDirectly('ParseMeta', code.value);
@@ -340,9 +365,7 @@ async function parseMeta() {
   else return res;
 }
 async function loadDeps() {
-  if (!safeIcon.value) {
-    loadScriptIcon(script.value).then(url => { safeIcon.value = url; });
-  }
+  if (!safeIcon.value) loadIcon();
   if (requireCache
   && deepEqual([...requireUrls].sort(), Object.keys(requireCache).sort())
   && deepEqual([...resourceUrls].sort(), Object.keys(resourceCache).sort())) {
@@ -390,6 +413,13 @@ async function loadDeps() {
     return true;
   }
 }
+async function loadIcon() {
+  const iconCache = {};
+  const res = await loadScriptIcon(script.value, { cache: iconCache });
+  const remoteUrl = Object.keys(iconCache)[0];
+  safeIcon.value = res;
+  iconSize.value = remoteUrl ? await sendCmdDirectly('GetCachedSize', remoteUrl) : 0;
+}
 function closeTab() {
   if (__.MV3 && history.length) {
     chrome.tabs.goBack().catch(close);
@@ -432,11 +462,12 @@ async function installScript(evt, parsedMeta) {
   }
   installable.value = false;
   try {
+    const { from, url } = infoVal;
     const { update } = await sendCmdDirectly('ParseScript', {
       ...parsedMeta,
       code: code.value,
-      url: infoVal.url,
-      from: infoVal.from,
+      url: url,
+      from: from === '*' ? url : from,
       require: requireCache,
       cache: resourceCache,
       reloadTab: reloadTab.value,
@@ -450,10 +481,10 @@ async function installScript(evt, parsedMeta) {
     lastScriptId = update.props.id;
     if (btnId === '+track') {
       message.value = i18n('trackEditsNote')
-        + (infoVal.ff >= 68 ? ' ' + i18n('installOptionTrackTooltip') : '');
+        + (IS_FIREFOX >= 68 ? ' ' + i18n('installOptionTrackTooltip') : '');
       trackLocalFile();
     } else if (btnId === '+edit') {
-      location.href = extensionOptionsPage + ROUTE_SCRIPTS + '/' + lastScriptId;
+      location.href = `${extensionOptionsPage}#${TAB_SCRIPTS}/${lastScriptId}`;
     } else if (btnId === '+close') {
       closeTab();
     }
@@ -491,7 +522,7 @@ async function trackLocalFile() {
 }
 async function onFileChanged() {
   try {
-    await loadData(true);
+    if (!await loadData(true)) return;
     const parsedMeta = await parseMeta();
     await loadDeps();
     await installScript(null, parsedMeta);
@@ -505,10 +536,15 @@ async function checkSameCode() {
   sameCode.value = old && code.value === await sendCmdDirectly('GetScriptCode', old.props.id);
 }
 function createFilePort() {
-  filePort = browser.tabs.connect(infoVal.tabId, { name: 'FetchSelf' });
+  filePort = browser.tabs.connect(filePortTabId, { name: cmdFetchSelf + infoVal.url });
   // DANGER! Don't use filePortResolve directly as it perpetually changes
   filePort.onMessage.addListener(val => filePortResolve(val));
   filePort.onDisconnect.addListener(() => {
+    const err = filePort.error;
+    if (err) {
+      message.value = err.message;
+      error.value = err.stack;
+    }
     stopResolve?.(true);
     filePort = null;
   });
@@ -628,6 +664,10 @@ $vertLayoutThresholdMinus1: 1800px;
   }
   .actions {
     align-items: center;
+    gap: .5em;
+    > div {
+      display: flex;
+    }
     label {
       align-items: center;
     }
@@ -762,14 +802,6 @@ $vertLayoutThresholdMinus1: 1800px;
   }
   .vl-dropdown-menu {
     width: 13rem;
-  }
-}
-.vl-tooltip-bottom {
-  > i {
-    margin-left: 10px;
-  }
-  &.vl-tooltip-align-left {
-    margin-left: -13px;
   }
 }
 @keyframes fade-in {

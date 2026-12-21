@@ -150,6 +150,9 @@ input[type=password],
 textarea {
   padding: 0 .2em;
 }
+input[type="search"]::-webkit-search-cancel-button {
+  margin-inline-start: 4px;
+}
 kbd,
 code {
   padding: 0 .2em;
@@ -364,6 +367,9 @@ li {
   text-overflow: ellipsis;
   overflow: hidden;
 }
+.hide-ovr {
+  overflow: hidden;
+}
 .pre {
   white-space: pre;
 }
@@ -397,20 +403,6 @@ code,
 .CodeMirror-hints.default /* CSS specificity hack to override default CM style */ {
   /* Use `Courier New` to ensure `&nbsp;` has the same width as an original space. */
   font-family: "Fira Code", Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", Courier, monospace;
-}
-
-body .vl-tooltip {
-  z-index: 10000;
-  > i {
-    color: var(--tooltip-bg);
-    z-index: 1;
-  }
-  &-content {
-    margin: -1px;
-    border: 1px solid var(--tooltip-border-color);
-    color: var(--tooltip-color);
-    background: var(--tooltip-bg);
-  }
 }
 
 .vl-dropdown-menu {

@@ -11,13 +11,17 @@ global.browser = {
     },
   },
   extension: {
-    isAllowedFileSchemeAccess: () => false,
+    isAllowedFileSchemeAccess: async () => false,
+    isAllowedIncognitoAccess: async () => false,
+  },
+  i18n: {
+    getMessage: () => '',
   },
   runtime: {
     getURL: path => path,
     getManifest: () => ({
       icons: { 16: '' },
-      options_ui: {},
+      options_ui: { page: 'a' },
     }),
     getPlatformInfo: async () => ({}),
   },
@@ -61,3 +65,7 @@ Object.assign(global, require('@/common/safe-globals'));
 Object.assign(global, require('@/injected/safe-globals'));
 Object.assign(global, require('@/injected/content/safe-globals'));
 Object.assign(global, require('@/injected/web/safe-globals'));
+
+// src/injected/web/index.js assigns this undeclared global (declared by a webpack banner in builds);
+// newer Node versions throw in strict mode without it.
+global.VMInitInjection = undefined;

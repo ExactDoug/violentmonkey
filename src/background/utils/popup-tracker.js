@@ -1,35 +1,55 @@
 import { executeScript, extensionDetailsUrl, registerInjector } from '@/common/browser-scripts-api';
-import { getActiveTab, i18n, noop, sendTabCmd } from '@/common';
-import { kMainFrame } from '@/common/consts';
+import { getActiveTab, i18n, isEmpty, noop, promiseResolvers } from '@/common';
+import browser from '@/common/browser';
+import { cmdPopup, cmdPopupPort, kDiscard, kMainFrame } from '@/common/consts';
+import { extensionManifestAction } from '@/common/consts-ext';
+import { sendTabCmd } from '@/common/messaging';
+import broadcast from './broadcast';
 import cache from './cache';
 import { getData, getScriptsByURL } from './db';
+import { onRuntimeConnect } from './events';
 import { getFailureReason } from './icon';
-import { addOwnCommands, addPublicCommands, commands } from './init';
+import { addOwnCommands, addPublicCommands, commands, init } from './init';
 import { setMenus } from './page-menu-commands';
 import { badges } from './session-data';
+import { getFrameArea } from './tabs';
 
-/** @type {{[tabId: string]: chrome.runtime.Port}} */
-export const popupTabs = {};
+/** @type {{[tabId:string]: PromiseWithResolvers<any>}} */
+const pending = {};
+/** @type {Map<number,chrome.runtime.Port>} */
+export const popupPorts = new Map();
 const getCacheKey = tabId => 'SetPopup' + tabId;
 
 export async function initPopup() {
   const tab = await getActiveTab() || {};
   const { url = '', id: tabId } = tab;
+  if (__.DEBUG) console.log('initPopup', tabId);
   const data = commands.GetTabDomain(url);
   const badgeData = badges[tabId] || {};
+  const cacheKey = getCacheKey(tabId);
   let failure = getFailureReason(url, badgeData, '');
   // FF injects content scripts after update/install/reload
   let reset = !IS_FIREFOX && !failure[0] && badgeData[INJECT] === undefined;
-  let cachedSetPopup = cache.pop(getCacheKey(tabId));
+  let cachedSetPopup = pending[tabId] && await pending[tabId].promise || cache.pop(cacheKey);
+  if (__.DEBUG) console.log('initPopup', tabId, cachedSetPopup);
   if (reset && (cachedSetPopup ? !cachedSetPopup[0] : cachedSetPopup = {})) {
     cachedSetPopup[0] = await augmentSetPopup(
-      { [IDS]: {}, menus: {} },
+      tabId,
+      { ids: {}, menus: {} },
       { tab, url, [kFrameId]: 0, [kTop]: 1 },
     );
   }
   if (!failure[0] && badgeData[INJECT] == null) {
-    const state = await isInjectable(tabId, badgeData).catch(err => err);
-    if (state !== true) {
+    let state = badgeData[INJECT]
+      && await sendTabCmd(tabId, VIOLENTMONKEY, null, { [kFrameId]: 0 }).catch(noop)
+      || __.MV3 && await registerInjector() /* returns an error object if failed */;
+    state ||= await executeScript(tabId, 'chrome.runtime.onMessage ? true : 0', 'document_start')
+      .catch(noop);
+    if (state === 0/* from executeScript above */) {
+      failure = [i18n('failureReasonMisfired'), kDiscard, true];
+    } else if (!state && !await browser.permissions.contains({ origins: [url] })) {
+      failure = [i18n('failureReasonNotPermitted'), INJECT_INTO];
+    } else if (state !== true) {
       failure = __.MV3 && state
         ? [state.stack || state, 'infoUrl', extensionDetailsUrl]
         : getFailureReason('');
@@ -53,55 +73,72 @@ addPublicCommands({
   SetPopup(data, src) {
     const tabId = src.tab.id;
     const key = getCacheKey(tabId);
+    if (__.DEBUG) console.log('SetPopup', 'init:' + !!init, tabId, popupPorts.has(tabId), pending[tabId]);
     setMenus(data.menus, src);
-    if (popupTabs[tabId]) {
+    if (popupPorts.has(tabId)) {
       return; // allowing the visible popup's onMessage to handle this message
     }
-    augmentSetPopup(data, src, key);
+    const pr = pending[tabId] = promiseResolvers();
+    augmentSetPopup(tabId, data, src, key);
+    if (!src[kTop] && !cache.get(key)?.[0]) {
+      pr.t ||= setTimeout(resolvePending, 100, tabId);
+    }
   }
 });
 
-browser.runtime.onConnect.addListener(onPopupOpened);
 browser.webRequest.onBeforeRequest.addListener(prefetchSetPopup, {
-  urls: [chrome.runtime.getURL(extensionManifest[BROWSER_ACTION].default_popup)],
+  urls: [chrome.runtime.getURL(extensionManifestAction.default_popup)],
   types: [kMainFrame],
 });
 
-async function augmentSetPopup(data, src, key) {
+if (__.MV3) init.then(() => broadcast(cmdPopupPort, /*cached=*/true, /*split=*/false));
+
+/**
+ * @param {number} tabId
+ * @param {{}} data
+ * @param {chrome.runtime.MessageSender} src
+ * @param {string} [key] */
+async function augmentSetPopup(tabId, data, src, key) {
+  if (__.DEBUG) console.log('augmentSetPopup', 'init:' + !!init, ...arguments);
   data[MORE] = true;
-  const ids = data[IDS];
-  const moreIds = getScriptsByURL(src.url, src[kTop], null, ids);
+  const ids = data.ids;
+  const isTop = src[kTop];
+  const area = getFrameArea(src.tab, isTop);
+  const moreIds = getScriptsByURL(src.url, area, null, ids);
+  // Adding an entry for SetPopup command to see
+  const popupData = key && ((cache.get(key) || cache.put(key, {}))[src[kFrameId]] = []);
   Object.assign(ids, moreIds);
-  Object.assign(data, await getData({ [IDS]: Object.keys(ids) }));
-  data = [data, src];
-  if (!key) return data;
-  (cache.get(key) || cache.put(key, {}))[src[kFrameId]] = data;
+  if (!isEmpty(ids)) Object.assign(data, await getData({ ids: Object.keys(ids) }));
+  if (__.DEBUG) console.log('augmentSetPopup DONE', data);
+  if (isTop) resolvePending(tabId);
+  if (key) popupData.push(data, src);
+  else return [data, src];
 }
 
-/** @return {Promise<void|true|Error|string>} */
-async function isInjectable(tabId, badgeData) {
-  return badgeData[INJECT] && await sendTabCmd(tabId, VIOLENTMONKEY, null, { [kFrameId]: 0 })
-    || __.MV3 && await registerInjector()
-    || executeScript(tabId, 'true', 'document_start').catch(noop);
+function resolvePending(tabId) {
+  pending[tabId]?.resolve();
+  delete pending[tabId];
 }
 
-function onPopupOpened(port) {
-  const [cmd, cached, tabId] = port.name.split(':');
-  if (cmd !== 'Popup') return;
-  if (!cached) notifyTab(+tabId, true);
-  popupTabs[tabId] = port;
+onRuntimeConnect[cmdPopup] = (arg, port) => {
+  if (__.DEBUG) console.log(cmdPopup, 'init:' + !!init, arg);
+  let [tabId, cached] = arg.split(':');
+  tabId = +tabId;
+  if (!+cached) notifyTab(tabId, true);
+  popupPorts.set(tabId, port);
   port.onDisconnect.addListener(() => {
-    delete popupTabs[tabId];
-    notifyTab(+tabId, false);
+    popupPorts.delete(tabId);
+    notifyTab(tabId, false);
   });
-}
+};
 
 function prefetchSetPopup() {
   getActiveTab().then(t => t && notifyTab(t.id, true));
 }
 
 function notifyTab(tabId, data) {
-  if (badges[tabId]) {
+  if (__.DEBUG) console.trace('notifyTab', 'init:' + !!init, ...arguments);
+  if (init || badges[tabId]) {
     sendTabCmd(tabId, 'PopupShown', data);
   }
 }

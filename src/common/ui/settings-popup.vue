@@ -1,18 +1,32 @@
 <template>
+  <div class="mid ml-2c">
+    <label>{{ i18n('sortOrder') }}
+      <ScriptSortModes v-model="settings[kFPSort]"/>
+    </label>
+    <setting-check name="filtersPopup.groupRunAt" :label="i18n('optionPopupGroupRunAt')"
+                   v-show="/exec/.test(settings[kFPSort])"/>
+  </div>
+  <div class="mid ml-2c">
+    <label>{{ i18n('disabledScriptsSelector') }}
+      <select v-model="settings[kFPHideDisabled]">
+        <option v-for="(title, value) in items[kFPHideDisabled]" :key="value"
+                :value v-text="title"/>
+      </select>
+    </label>
+    <setting-check name="filtersPopup.enabledFirst" :label="i18n('optionPopupEnabledFirst')"
+                   v-show="!settings[kFPHideDisabled]"/>
+  </div>
   <div>
     <setting-check name="autoReload" :label="i18n('labelAutoReloadCurrentTab')"/>
   </div>
   <div class="ml-2c flex flex-col">
     <!-- ml-2c indents children after the first one for visual grouping -->
     <setting-check name="editorWindow" ref="$EW">
-      <tooltip :content="EDITOR_WINDOW_HINT" :disabled="!EDITOR_WINDOW_HINT">
-        <span v-text="i18n('optionEditorWindow')"/>
-      </tooltip>
+      <span v-text="i18n('optionEditorWindow')" v-tooltip="EDITOR_WINDOW_HINT"/>
     </setting-check>
     <setting-check name="editorWindowSimple" :label="i18n('optionEditorWindowSimple')"
                    v-show="$EW?.value"/>
   </div>
-  <setting-check name="pageMenuCommands" :label="i18n('labelPageMenuCommands')"/>
   <div class="mid">
     <label>{{ i18n('labelWidth') }}
       <input v-model="popupWidth" type="range"
@@ -26,26 +40,6 @@
             v-if="popupWidth !== optionsDefaults[kPopupWidth]"
             @click="popupWidth = optionsDefaults[kPopupWidth]"/>
   </div>
-  <div class="mid ml-2c">
-    <label>{{ i18n('sortOrder') }}
-      <select v-model="settings[kFPSort]">
-        <option v-for="(title, value) in items[kFPSort]" :key="value"
-                :value v-text="title"/>
-      </select>
-    </label>
-    <setting-check name="filtersPopup.groupRunAt" :label="i18n('optionPopupGroupRunAt')"
-                   v-show="settings[kFPSort] === 'exec'"/>
-  </div>
-  <div class="mid ml-2c">
-    <label>{{ i18n('disabledScriptsSelector') }}
-      <select v-model="settings[kFPHideDisabled]">
-        <option v-for="(title, value) in items[kFPHideDisabled]" :key="value"
-                :value v-text="title"/>
-      </select>
-    </label>
-    <setting-check name="filtersPopup.enabledFirst" :label="i18n('optionPopupEnabledFirst')"
-                   v-show="!settings[kFPHideDisabled]"/>
-  </div>
   <div class="mid">
     <label>{{ i18n('labelBadge') }}
       <select v-model="settings[kShowBadge]">
@@ -56,20 +50,33 @@
   </div>
   <div class="mid">
     <label>{{ i18n('labelBadgeColors') }}
-      <tooltip v-for="(title, name) in badgeColorEnum" :key="name"
-               :content="title">
+      <span v-for="(title, name) in badgeColorEnum" :key="name" v-tooltip="title">
         <input type="color" v-model="settings[name]" v-if="settings[name]">
-      </tooltip>
+      </span>
       <button v-text="i18n('buttonReset')" v-show="isCustomBadgeColor" class="ml-1"
               @click="onResetBadgeColors"/>
     </label>
   </div>
+  <p class="mid">{{
+      i18n('menuFindScripts')
+    }}<a class="mid mx-1" tabindex="0" @click="info = !info">
+      <icon name="info"/>
+    </a>
+    <template v-if="info">
+      <!-- eslint-disable-next-line vue/no-v-text-v-html-on-component -->
+      <component v-for="(str, i) in i18n('descFindUrls').split(/<(\S+?)>/)" v-text="str"
+                 :key="i" :is="i % 2 ? 'code' : 'span'"
+      />
+    </template>
+  </p>
+  <SettingText :name="kFindUrls" has-reset />
 </template>
 
 <script>
 import { browserWindows, debounce, i18n } from '@/common';
+import { VM_PAGE } from '@/common/consts-ext';
 import { mapEntry } from '@/common/object';
-import optionsDefaults, { kPopupWidth } from '@/common/options-defaults';
+import optionsDefaults, { kFindUrls, kPopupWidth } from '@/common/options-defaults';
 import { getActiveElement } from '@/common/ui';
 import { hookSettingsForUI, NORMALIZE } from '@/common/ui/util';
 
@@ -101,21 +108,21 @@ const items = {
     group: i18n('disabledScriptsGroup'),
     hide: i18n('disabledScriptsHide'),
   },
-  [kFPSort]: {
-    exec: i18n('filterExecutionOrder'),
-    alpha: i18n('filterAlphabeticalOrder'),
-  },
   ...badgeColorEnum::mapEntry(() => badgeColorItem),
 };
 </script>
 
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue';
-import Tooltip from 'vueleton/lib/tooltip';
+import Icon from '@/common/ui/icon.vue';
+import { vTooltip } from '@/common/ui/tooltip';
 import SettingCheck from './setting-check.vue';
+import ScriptSortModes, { getSortModes } from './script-sort-modes.vue';
+import SettingText from './setting-text.vue';
 
 let popupWidthDragging;
 
+const info = ref(VM_PAGE === 'o');
 const settings = reactive({});
 const popupWidth = ref();
 const $popupWidthNumber = ref();
@@ -146,6 +153,7 @@ const flushPopupWidth = val => {
 const flushPopupWidthLater = debounce(flushPopupWidth, 250);
 
 onMounted(() => {
+  items[kFPSort] ||= getSortModes();
   hookSettingsForUI(items, settings, watch, 0);
   watch(() => settings[kPopupWidth], val => {
     if (!popupWidthDragging) popupWidth.value = val;

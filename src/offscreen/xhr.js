@@ -1,4 +1,4 @@
-import { UPLOAD } from '@/common/consts';
+import { kFileName, UPLOAD } from '@/common/consts';
 import { downloadBlob } from '@/common/download';
 import { objectPick } from '@/common/object';
 import { blob2base64, leaseBlobUrl } from '@/common/util';
@@ -57,7 +57,9 @@ export function xhrCallbackWrapper(req, events, blobbed, chunked, isJson) {
   let sentTextLength = 0;
   let sentReadyState4;
   let tmp;
-  const { id, xhr, [kFileName]: fileName } = req;
+  let fileName = req[kFileName];
+  let fileNameForTabDL;
+  const { id, dl, xhr } = req;
   const getResponseHeaders = () => req[kResponseHeaders] || xhr.getAllResponseHeaders();
   const eventQueue = [];
   const sequentialize = async () => {
@@ -81,7 +83,7 @@ export function xhrCallbackWrapper(req, events, blobbed, chunked, isJson) {
     if (!upload && fullResponse !== xhr[kResponse]) {
       fullResponse = response = xhr[kResponse];
       sent = false;
-      if (response && !fileName) {
+      if (response && !dl) {
         if ((tmp = response.length - sentTextLength)) { // a non-empty text response has `length`
           chunked = tmp > TEXT_CHUNK_SIZE;
           chunkSize = TEXT_CHUNK_SIZE;
@@ -98,11 +100,13 @@ export function xhrCallbackWrapper(req, events, blobbed, chunked, isJson) {
           : blobbed ? 1 : 0;
       }
     }
-    if (response && isEnd && fileName) {
-      downloadBlob(response, fileName);
+    if (dl && isEnd && response) {
+      fileName ||= getFileNameFromXHR(req, xhr);
+      if (IS_FIREFOX && dl === 'tab') fileNameForTabDL = fileName;
+      else downloadBlob(response, fileName);
     }
     const shouldSendResponse =
-      !upload && !fileName && shouldNotify && (!isJson || readyState4) && !sent;
+      !upload && (dl && fileNameForTabDL || shouldNotify) && (!isJson || readyState4) && !sent;
     if (shouldSendResponse) {
       sent = true;
       for (let i = 1; i < numChunks; i += 1) {
@@ -117,14 +121,14 @@ export function xhrCallbackWrapper(req, events, blobbed, chunked, isJson) {
     }
     /* WARNING! We send `null` in the mandatory props because Chrome can't send `undefined`,
      * and for simple destructuring and `prop?.foo` in the receiver without getOwnProp checks. */
-    await req.cb({
+    const msg = {
       blobbed,
       chunked,
       contentType,
       id,
       type,
       /** @type {VMScriptResponseObject} */
-      data: shouldNotify ? {
+      data: IS_FIREFOX && fileNameForTabDL ? response : shouldNotify ? {
         finalUrl: req.url || xhr.responseURL,
         ...objectPick(xhr, SEND_XHR_PROPS),
         ...objectPick(evt, SEND_PROGRESS_PROPS),
@@ -136,11 +140,40 @@ export function xhrCallbackWrapper(req, events, blobbed, chunked, isJson) {
           : null,
       } : null,
       [UPLOAD]: upload,
-    });
+    };
+    if (IS_FIREFOX && fileNameForTabDL) msg[kFileName] = fileNameForTabDL;
+    await req.cb(msg);
     if (__.MV3 && isEnd) xhrs.delete(id);
   };
   return (evt) => {
     eventQueue.push(evt);
     lastPromise = lastPromise.then(sequentialize);
   };
+}
+
+/**
+ * @param {GMReq.BG} req
+ * @param {XMLHttpRequest} xhr
+ * @return {string}
+ */
+export function getFileNameFromXHR(req, xhr) {
+  let v = xhr.getResponseHeader('Content-Disposition');
+  if ((v &&= // Preferring the newer filename* over filename
+    v.match(/;\s*filename\*\s*=\s*UTF-8'([-\w]*)'([^;]+)/i) ||
+    v.match(/;\s*filename\s*=\s*(?:(["'])(.+[^\\])\1\s*(?=;|$)|([^"';\s]+))/i)
+  ) && (v = (v[2] || v[3]).trim())) {
+    // ok
+  } else {
+    v = new URL(req.url || xhr.responseURL);
+    // TODO: add a missing file extension based on contentType
+    v = (
+      v.pathname.replace(/\//g, '\n') + // \nPath1\nPath2...
+      v.search.replace(/[?&][^=&]*=?/g, '\n') // \nQueryValue1\nQueryValue2...
+      // Try file.ext with valid chars from https://crsrc.org/base/i18n/file_util_icu.cc
+      // eslint-disable-next-line no-control-regex
+    ).match(/\b[^\x00-\x1F\x7F"*/:<>?\\|\uFDD0\uFDEF\uFFFE]+\.[-\w]+$|$/gmu).pop()
+      // Try the last path component and let the browser replace the invalid chars
+      || v.pathname.match(/([^/]+)\/?$|$/)[1];
+  }
+  return v ? decodeURIComponent(v) : 'file.txt';
 }

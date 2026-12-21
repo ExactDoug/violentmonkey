@@ -1,5 +1,6 @@
 import * as bridge from './bridge';
 import { sendSetPopup } from './gm-api-content';
+import { restoreMcp } from './mcp';
 import { nextTask, sendCmd } from './util';
 
 const getPersisted = describeProperty(PageTransitionEvent[PROTO], 'persisted').get;
@@ -14,7 +15,7 @@ bridge.onScripts.push(() => {
 on('pageshow', onShown);
 if (pending) {
   document::on('prerenderingchange', onShown.bind(null), { once: true });
-  bridge.setReify(new Promise(resolve => (resolveOnReify = resolve)));
+  bridge.setReify(new SafePromise(resolve => (resolveOnReify = resolve)));
 }
 
 function onShown(evt) {
@@ -28,6 +29,7 @@ function onShown(evt) {
       report();
       topRenderMode = 4; // eslint-disable-line no-global-assign
     } else if (evt::getPersisted()) {
+      restoreMcp();
       report(0, 'bfcache');
     }
   }
@@ -42,7 +44,7 @@ export function Run(id, realm) {
 async function report(delay, reset = !sent) {
   while (--delay >= 0) await nextTask();
   // not awaiting to clear `pending` immediately
-  sendCmd('Run', { reset, [IDS]: runningIds });
+  sendCmd('Run', { reset, ids: runningIds });
   sendSetPopup(!!pending);
   pending = false;
   sent = true;

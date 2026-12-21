@@ -20,18 +20,20 @@
 </template>
 
 <script setup>
-import { strFromU8, unzipSync } from 'fflate';
-import { ensureArray, getUniqId, i18n, readBlob, sendCmdDirectly } from '@/common';
+import { getUniqId, i18n } from '@/common';
 import { listenOnce } from '@/common/browser';
-import { kOrigTag, kTag, RUN_AT_RE } from '@/common/consts';
+import { kOrigTag, kTag, cmdUndoImport, RUN_AT_RE, TAB_SETTINGS } from '@/common/consts';
+import { sendCmdDirectly } from '@/common/messaging';
 import options from '@/common/options';
+import { route } from '@/common/router';
 import { showConfirmation } from '@/common/ui';
+import { kOptionsJson, kStorageJson, kUserJs, zipOrUnzip } from '@/common/zip';
 import {
   kComment, kDownloadURL, kExclude, kInclude, kMatch, kOrigExclude, kOrigInclude, kOrigMatch, runInBatch, store,
-  vmZipEntryName,
 } from '../../utils';
 import { onActivated, onMounted, reactive, ref } from 'vue';
 import SettingCheck from '@/common/ui/setting-check';
+import { ensureArray } from '@/common/util';
 
 const reports = reactive([]);
 const buttonImport = ref();
@@ -52,10 +54,8 @@ onMounted(() => {
 onActivated(() => {
   if (++store.isEmpty === 2) {
     const btn = buttonImport.value;
-    if (btn.getBoundingClientRect().y > innerHeight / 2) {
-      btn.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }
-    setTimeout(() => btn.focus());
+    btn.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    btn.click();
   }
 });
 
@@ -69,43 +69,36 @@ function pickBackup() {
 
 async function importBackup(file) {
   if (file && !store.batch) {
-    runInBatch(doImportBackup, await readBlob(file, true), file.name);
+    await runInBatch(doImportBackup, file, file.name);
   }
 }
 
-async function doImportBackup(buf, zipName) {
+/** @param {File} fileBlob */
+async function doImportBackup(fileBlob) {
   reports.length = 0;
+  /** Current value before import, also used to skip .storage.json while unzipping */
+  const importScriptData = options.get('importScriptData');
   let vm;
   let files;
-  let total = 0;
-  const importScriptData = options.get('importScriptData');
-  const optionsNames = [];
-  const scriptTimes = {};
-  const storageNames = [];
-  const kUserJs = '.user.js';
-  const kOptionsJson = '.options.json';
-  const kStorageJson = '.storage.json';
+  let /**@type{Map}*/scriptTimes;
   try {
-    files = unzipSync(new Uint8Array(buf), {
-      filter: ({ name: filename, time, originalSize }) => originalSize < 100e6 && (
-        filename.toLowerCase() === vmZipEntryName && (vm = filename) ||
-        filename.endsWith(kOptionsJson) && optionsNames.push(filename) ||
-        filename.endsWith(kStorageJson) && storageNames.push(filename) ||
-        filename.endsWith(kUserJs) && (scriptTimes[filename] = time, ++total)
-      ),
-    });
+    [vm, files, scriptTimes] = await zipOrUnzip(fileBlob, { [kStorageJson]: importScriptData });
   } catch (err) {
     report(err.message || err);
     return;
   }
-  report('', zipName, 'info');
+  report('', fileBlob.name, 'info');
   report('', '', 'info'); // deps
+  const optionsNames = [];
+  const storageNames = [];
+  const total = scriptTimes.size;
   const uriMap = {};
   let scripts = {};
   let values = {};
   let now;
   let depsDone = 0;
   let depsTotal = 0;
+  fileBlob = null;
   depsPortId = getUniqId();
   chrome.runtime.onConnect.addListener(port => {
     if (port.name !== depsPortId) return;
@@ -123,15 +116,15 @@ async function doImportBackup(buf, zipName) {
   });
   if (!undoPort) {
     now = ' ▶ ' + new Date().toLocaleTimeString();
-    undoPort = chrome.runtime.connect({ name: 'undoImport' });
+    undoPort = chrome.runtime.connect({ name: cmdUndoImport });
     await new Promise(resolveOnUndoMessage);
   }
   for (const filename in files) {
-    try {
-      const text = strFromU8(files[filename]);
-      files[filename] = filename.endsWith(kUserJs)
-        ? text
-        : JSON.parse(text, filename);
+    if (!filename.endsWith(kUserJs)) try {
+      files[filename] = JSON.parse(files[filename]);
+      if (filename !== vm) (
+        filename.endsWith(kOptionsJson) ? optionsNames : storageNames
+      ).push(filename);
     } catch (e) {
       report(e, filename, null);
     }
@@ -145,8 +138,8 @@ async function doImportBackup(buf, zipName) {
     }
   }
   optionsNames.forEach(readScriptOptions);
-  for (const filename in scriptTimes) {
-    await readScript(filename, scriptTimes[filename]);
+  for (const nameAndTime of scriptTimes) {
+    await readScript(...nameAndTime);
   }
   if (importScriptData) {
     storageNames.forEach(readScriptStorage);
@@ -174,11 +167,11 @@ async function doImportBackup(buf, zipName) {
         props: {
           lastModified: more.lastModified
             || more.props?.lastModified // Import data from Tampermonkey
-            || (decodedTime = +zipTimeToDate(time) || now),
+            || (decodedTime = time || now),
           lastUpdated: more.lastUpdated
             || more.props?.lastUpdated // Import data from Tampermonkey
             || decodedTime
-            || +zipTimeToDate(time)
+            || time
             || now,
         },
       },
@@ -232,6 +225,7 @@ async function doImportBackup(buf, zipName) {
     const name = filename.slice(0, -kStorageJson.length);
     reports[0].text = TM;
     values[uriMap[name]] = files[filename].data;
+    files[filename] = '';
   }
   function report(text, name, type = 'critical') {
     reports.push({ text, name, type });
@@ -245,16 +239,6 @@ async function doImportBackup(buf, zipName) {
   }
   function toStringArray(data) {
     return ensureArray(data).filter(item => typeof item === 'string');
-  }
-  function zipTimeToDate(time) {
-    return new Date(
-      /*Y*/((time >> 25) & 0x7f) + 1980,
-      /*M*/(time >> 21) & 0x0f - 1,
-      /*D*/(time >> 16) & 0x1f,
-      /*h*/(time >> 11) & 0x1f,
-      /*m*/(time >> 5) & 0x3f,
-      /*s*/(time & 0x1f) * 2,
-    );
   }
 }
 
@@ -292,7 +276,7 @@ function initDragDrop(targetElement) {
     await importBackup(file);
   };
   return () => {
-    const isSettingsTab = store.route.hash === TAB_SETTINGS;
+    const isSettingsTab = route.hash === TAB_SETTINGS;
     const onOff = isSettingsTab ? addEventListener : removeEventListener;
     onOff('dragend', onDragEnd);
     onOff('dragleave', onDragLeave);

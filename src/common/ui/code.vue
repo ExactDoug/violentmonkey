@@ -9,7 +9,7 @@
       </form>
       <form class="flex-1 fit" @submit.prevent="findNext()">
         <span v-text="i18n('labelSearch')"></span>
-        <tooltip :content="tooltips.find" class="flex-1 fit">
+        <span v-tooltip="tooltips.find" class="flex-1 fit">
           <!-- id is required for the built-in autocomplete using entered values -->
           <input
             :class="{ 'is-error': !search.num }"
@@ -19,36 +19,29 @@
             ref="$search"
             v-model="search.query"
           />
-        </tooltip>
+        </span>
         <span class="mx-1" v-text="search.num"/>
-        <tooltip :content="tooltips.findPrev" align="end">
+        <span v-tooltip.end="tooltips.findPrev">
           <button type="button" @click="findNext(1)" :disabled="!search.num">&lt;</button>
-        </tooltip>
-        <tooltip :content="tooltips.findNext" align="end">
+        </span>
+        <span v-tooltip.end="tooltips.findNext">
           <button type="submit" :disabled="!search.num">&gt;</button>
-        </tooltip>
+        </span>
       </form>
       <form class="flex-1" @submit.prevent="replace()" v-if="!readOnly" style="max-width: 100%">
         <span v-text="i18n('labelReplace')"></span>
         <!-- id is required for the built-in autocomplete using entered values -->
         <input class="flex-1" type="search" id="editor-replace" v-model="search.replace">
-        <tooltip :content="tooltips.replace" align="end">
-          <button type="submit" v-text="i18n('buttonReplace')"></button>
-        </tooltip>
-        <tooltip :content="tooltips.replaceAll" align="end">
-          <button type="button" v-text="i18n('buttonReplaceAll')" @click="replace(1)"></button>
-        </tooltip>
+        <button type="submit" v-text="i18n('buttonReplace')" v-tooltip.end="tooltips.replace"/>
+        <button type="button" v-text="i18n('buttonReplaceAll')" @click="replace(1)"
+                v-tooltip.end="tooltips.replaceAll"/>
       </form>
       <div>
-        <tooltip :content="i18n('searchUseRegex')" align="end">
-          <toggle-button v-model="search.options.useRegex">.*</toggle-button>
-        </tooltip>
-        <tooltip :content="i18n('searchCaseSensitive')" align="end">
-          <toggle-button v-model="search.options.caseSensitive">Aa</toggle-button>
-        </tooltip>
-        <tooltip content="Esc" align="end" class="ml-1">
-          <button @click="clearSearch">&times;</button>
-        </tooltip>
+        <toggle-button v-model="search.options.useRegex"
+                       v-tooltip.end="i18n('searchUseRegex')">.*</toggle-button>
+        <toggle-button v-model="search.options.caseSensitive"
+                       v-tooltip.end="i18n('searchCaseSensitive')">Aa</toggle-button>
+        <button @click="clearSearch" class="ml-1" v-tooltip.end="'Esc'">&times;</button>
       </div>
     </div>
   </div>
@@ -73,21 +66,20 @@ import 'codemirror/addon/hint/show-hint.css';
 import 'codemirror/addon/hint/show-hint';
 import 'codemirror/addon/hint/javascript-hint';
 import 'codemirror/addon/hint/anyword-hint';
-import { debounce, getUniqId, i18n, sendCmdDirectly } from '@/common';
-import { ESC_STR_RE, GM4_ALIAS, GM_API_NAMES } from '@/common/consts';
+import { debounce, getUniqId, i18n } from '@/common';
+import { ESC_STR_RE, GM4_ALIAS } from '@/common/consts';
 import hookSetting from '@/common/hook-setting';
+import { sendCmdDirectly } from '@/common/messaging';
 import { deepEqual, forEachEntry, objectPick } from '@/common/object';
-import options from '@/common/options';
 import './code-autocomplete';
 import CodeMirror from 'codemirror';
 import cmDefaults from './code-defaults';
 import './code-js-mixed-mode';
-import { getUserScriptMetaHint } from './code-userscript-hint';
+import { getUserScriptMetaHint, GM_API_NAMES } from './code-userscript-hint';
 import { killTrailingSpaces } from './code-trailing-spaces';
 
-// Make sure this is still the longest line in the doc
-const CTRL_OPEN = getUniqId('\x02'.repeat(256));
-const CTRL_CLOSE = '\x03'.repeat(256);
+const CTRL_OPEN = getUniqId('\x02', false, 32);
+const CTRL_CLOSE = getUniqId('\x03', false, 32);
 const CTRL_RE = new RegExp(`${CTRL_OPEN}(\\d+)${CTRL_CLOSE}`, 'g');
 const PLACEHOLDER_CLS = 'too-long-placeholder';
 // To identify our CodeMirror markers we're using a Symbol since it's always unique
@@ -122,12 +114,16 @@ CodeMirror.registerHelper('hint', 'autoHintWithFallback', (cm, ...args) => {
 </script>
 
 <script setup>
-import { nextTick, onBeforeUnmount, onMounted, reactive, ref, watch, watchEffect } from 'vue';
-import Tooltip from 'vueleton/lib/tooltip';
+import {
+  nextTick, onActivated, onDeactivated, onMounted, reactive, ref, watch, watchEffect,
+} from 'vue';
+import { vTooltip } from '@/common/ui/tooltip';
 import ToggleButton from '@/common/ui/toggle-button';
 import { HINT_OPTIONS } from './code-autocomplete';
 
 let cm;
+let mounting;
+let theme, userOpts;
 let maxDisplayLength;
 let placeholders = new Map();
 let placeholderId = 0;
@@ -152,6 +148,8 @@ const props = defineProps({
   cmOptions: Object,
 });
 const emit = defineEmits(['code-dirty', 'ready']);
+// TODO: watch cmOptions and move cm.setOption() from values.vue here?
+const internalOpts = props.cmOptions || {};
 
 const $cmWrapper = ref();
 const $search = ref();
@@ -166,6 +164,12 @@ const search = reactive({
     caseSensitive: false,
   },
 });
+const saveSearchLater = debounce(() => {
+  sendCmdDirectly('Storage', [
+    'base', 'setOne', 'editorSearch',
+    objectPick(search, ['query', 'replace', 'options']),
+  ]);
+}, 500);
 const tooltips = reactive({
   find: '',
   findPrev: '',
@@ -199,6 +203,7 @@ const customCommands = Object.assign({
   },
 }, props.commands);
 const reroutedKeys = {};
+const disposers = [];
 
 defineExpose({
   get cm() {
@@ -412,6 +417,10 @@ function doSearchInternal({ reversed, wrapAround, pos } = {}) {
     }
   } while (retry);
 }
+function searchAgain() {
+  saveSearchLater();
+  doSearch({ pos: 'from' });
+}
 async function find() {
   findFillQuery(true);
   doSearch({ pos: 'from' });
@@ -515,6 +524,37 @@ function expandKeyMap(res, ...maps) {
   delete res.fallthrough;
   return res;
 }
+function setupOptionHooks() {
+  disposers.push(
+    hookSetting('editor', newUserOpts => {
+      // Use defaults for keys that were present in the old userOpts but got deleted in newUserOpts
+      if (cm) ({ ...cmDefaults, ...newUserOpts })::forEachEntry(([key, val]) => {
+        if ((key in newUserOpts || key in userOpts)
+          && !(key in internalOpts)
+          && !deepEqual(cm.getOption(key), val)) {
+          cm.setOption(key, val);
+        }
+      });
+      userOpts = newUserOpts;
+    }),
+    hookSetting('editorThemeName', function (val) {
+      if (cm && val != null && val !== cm.options.theme) {
+        cm.setOption('theme', val);
+      }
+      theme = val;
+    }),
+  );
+}
+function watchSearch() {
+  disposers.push(
+    watch(() => search.query, () => {
+      if (!search.queryFilled) searchAgain();
+      else search.queryFilled = null;
+    }),
+    watch(() => search.options, searchAgain, { deep: true }),
+    watch(() => search.replace, saveSearchLater),
+  );
+}
 
 watch(() => props.active, onActive);
 watch(() => props.mode, value => {
@@ -522,10 +562,9 @@ watch(() => props.mode, value => {
 });
 watch(() => [props.value, props.reset], updateValue);
 
-onMounted(() => {
-  let userOpts = options.get('editor');
-  const theme = options.get('editorThemeName');
-  const internalOpts = props.cmOptions || {};
+onMounted(async () => {
+  mounting = true;
+  setupOptionHooks(); // sets `theme` and `userOpts`
   const opts = {
     ...cmDefaults,
     ...userOpts,
@@ -549,44 +588,26 @@ onMounted(() => {
   // pressing Tab key inside a line with no selection will reuse indent size
   if (!opts.tabSize) cm.options.tabSize = cm.options.indentUnit;
   cmWrapper::addEventListener('copy', onCopy);
-  hookSetting('editor', (newUserOpts) => {
-    // Use defaults for keys that were present in the old userOpts but got deleted in newUserOpts
-    ({ ...cmDefaults, ...newUserOpts })::forEachEntry(([key, val]) => {
-      if ((key in newUserOpts || key in userOpts)
-      && !(key in internalOpts)
-      && !deepEqual(cm.getOption(key), val)) {
-        cm.setOption(key, val);
-      }
-    });
-    userOpts = newUserOpts;
-  });
-  sendCmdDirectly('Storage', ['base', 'getOne', 'editorSearch']).then(prev => {
-    const saveSearchLater = debounce(() => {
-      sendCmdDirectly('Storage', ['base', 'setOne', 'editorSearch',
-        objectPick(search, ['query', 'replace', 'options'])]);
-    }, 500);
-    const searchAgain = () => {
-      saveSearchLater();
-      doSearch({ pos: 'from' });
-    };
-    if (prev) Object.assign(search, prev);
-    watch(() => search.query, () => {
-      if (!search.queryFilled) searchAgain();
-      else search.queryFilled = null;
-    });
-    watch(() => search.options, searchAgain, { deep: true });
-    watch(() => search.replace, saveSearchLater);
-  });
-  hookSetting('editorThemeName', val => {
-    if (val != null && val !== cm.options.theme) {
-      cm.setOption('theme', val);
-    }
-  });
   updateValue();
+  // Asynchronous section below
+  Object.assign(search, await sendCmdDirectly('Storage', ['base', 'getOne', 'editorSearch']));
+  watchSearch();
+  mounting = false;
 });
 
-onBeforeUnmount(() => {
+onActivated(() => {
+  // This runs after onMounted's synchronous section on first mount.
+  // WARNING!!! Put this component into a <KeepAlive> tree so this hook runs.
+  if (mounting) return;
+  onActive(true);
+  setupOptionHooks();
+  watchSearch();
+});
+
+onDeactivated(() => {
   onActive(false);
+  for (const fn of disposers) fn();
+  disposers.length = 0;
 });
 </script>
 

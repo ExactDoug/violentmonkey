@@ -1,6 +1,7 @@
 import { isEmpty } from '../util';
 import * as bridge from './bridge';
-import { reportLog } from './logs';
+import { logCapture, reportLog } from './logs';
+import { makeMcpApi } from './mcp';
 import { onTabCreate } from './tabs';
 import { onRequestCreate, onRequestInitError } from './requests';
 import { createNotification } from './notifications';
@@ -61,12 +62,12 @@ export const GM_API_CTX_GM4ASYNC = {
   GM_download(opts, name) {
     if (isString(opts)) {
       opts = { url: opts, name, __proto__: null };
-    } else if (opts) {
+    } else {
       opts = nullObjFrom(opts);
       name = opts.name;
     }
-    if (!name ? (name = 'missing') : !isString(name) && (name = 'not a string')) {
-      onRequestInitError(opts, new SafeError(`Required parameter "name" is ${name}.`));
+    if (name != null && !isString(name)) {
+      onRequestInitError(opts, new SafeError('Parameter "name" must be a string.'));
       return;
     }
     assign(opts, {
@@ -80,6 +81,7 @@ export const GM_API_CTX_GM4ASYNC = {
 /** Context-bound. Methods mirrored to GM4_ALIAS are async when used as GM.xxx */
 export const GM_API_CTX = {
   __proto__: null,
+  GM_mcp: makeMcpApi,
   /**
    * @callback GMValueChangeListener
    * @param {String} key
@@ -156,6 +158,17 @@ export const GM_API_CTX = {
   GM_xmlhttpRequest: GM4_ALIAS.xmlHttpRequest = function (opts) {
     return onRequestCreate(nullObjFrom(opts), this);
   },
+  /**
+   * Using the native console.log so the output has a clickable link to the caller's
+   * source, and reporting to the host for the MCP tools that read it back.
+   * Only JSON-serializable arguments reach the agent; anything else is reported as an
+   * `[unserializable: …]` placeholder.
+   * @this {GMContext}
+   */
+  GM_log(...args) {
+    safeApply(logging.log, logging, args);
+    if (logCapture) reportLog(this, args);
+  },
 };
 
 /** Not bound to script context */
@@ -188,17 +201,6 @@ export const GM_API = {
   },
   GM_setClipboard(data, type) {
     bridge.post('SetClipboard', { data, type });
-  },
-  /**
-   * Using the native console.log so the output has a clickable link to the caller's
-   * source, and reporting to the host for the MCP tools that read it back.
-   * Only JSON-serializable arguments reach the agent; anything else is reported as an
-   * `[unserializable: …]` placeholder.
-   * @this {GMContext}
-   */
-  GM_log(...args) {
-    safeApply(logging.log, logging, args);
-    reportLog(this, args);
   },
 };
 

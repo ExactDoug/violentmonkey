@@ -1,5 +1,6 @@
-import { kContentType } from '@/common/consts';
-import { blob2base64, isDataUri } from './util';
+import { isDataUri } from '.';
+import { kContentType } from './consts';
+import { blob2base64 } from './util';
 
 export const nullBool2string = v => v ? '1' : v == null ? '' : '0';
 
@@ -95,13 +96,7 @@ export async function makeRaw(response) {
 }
 
 export function loadQuery(string) {
-  const res = {};
-  if (string) {
-    new URLSearchParams(string).forEach((val, key) => {
-      res[key] = val;
-    });
-  }
-  return res;
+  return string ? Object.fromEntries(new URLSearchParams(string)) : {};
 }
 
 export function dumpQuery(dict) {

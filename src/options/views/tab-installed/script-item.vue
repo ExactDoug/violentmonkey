@@ -23,12 +23,20 @@
       <a v-bind="viewTable && { draggable: false, href: url, tabIndex }"
          :data-order="isRemoved ? null : script.props.position"
          class="script-name ellipsis">
-        <template v-if="(n = cache.name, m = cache.mark)">{{
-          n.slice(0, m.index)}}<mark v-text="m[0]"/>{{n.slice(m.index + m[0].length)
-        }}</template>
-        <template v-else>{{n}}</template>
+        <template v-if="cache.marks">
+          <template v-for="[mark, prev] of cache.marks" :key="mark + '\n' + prev">{{
+              prev}}<mark v-text="mark"/></template>{{
+            cache.marks.tail}}</template>
+        <template v-else>{{cache.name}}</template>
       </a>
       <div class="script-tags" v-if="canRender">
+        <a
+          v-if="filtersShowAllSites && (cache.allSites ??= isAllSitesScript(script))"
+          v-text="`#${ALL_SITES_TAG}`"
+          @click.prevent="onTagClick(ALL_SITES_TAG)"
+          class="all-sites"
+          :class="{ active: activeTags?.includes(ALL_SITES_TAG) }"
+        ></a>
         <a
           v-for="(item, i) in cache[kTag].slice(0, 2)"
           :key="i"
@@ -55,9 +63,8 @@
     </div>
     <div class="script-info flex ml-1c">
       <template v-if="canRender">
-        <tooltip v-if="author" :content="i18n('labelAuthor') + script.meta.author"
-                 class="script-author ml-1c hidden-sm"
-                 align="end">
+        <span v-if="author" v-tooltip.end="i18n('labelAuthor') + script.meta.author"
+              class="script-author ml-1c hidden-sm">
           <icon name="author" />
           <a
             v-if="author.email"
@@ -67,68 +74,74 @@
             :tabIndex
           />
           <span class="ellipsis" v-else v-text="author.name" />
-        </tooltip>
+        </span>
         <span class="version ellipsis" v-text="script.meta.version"/>
-        <tooltip class="visit hidden-sm ml-1c" :content="visit.title" align="end"
-                 v-if="showVisit">
+        <span class="visit hidden-sm ml-1c" v-tooltip.end="visit.title" v-if="showVisit">
           {{ visit.show }}
-        </tooltip>
-        <tooltip class="size hidden-sm" :content="cache.sizes" align="end">
+        </span>
+        <span class="size hidden-sm" :class="{ large: isLarge }"
+              v-tooltip.end="(isLarge ? i18n('titleLargeScript', cache.size) + '\n\n' : '') + cache.sizes">
           {{ cache.size }}
-        </tooltip>
-        <tooltip class="updated hidden-sm ml-1c" :content="updatedAt.title" align="end">
+        </span>
+        <span class="updated hidden-sm ml-1c" v-tooltip.end="updatedAt.title">
           {{ updatedAt.show }}
-        </tooltip>
+        </span>
       </template>
     </div>
     <div class="script-buttons script-buttons-left">
       <template v-if="canRender">
-        <tooltip :content="i18n('buttonEdit')" align="start">
-          <a class="btn-ghost" :href="url" :data-hotkey="hotkeys.edit" :tabIndex>
-            <icon name="code"></icon>
-          </a>
-        </tooltip>
+        <a class="btn-ghost" :href="url" :data-hotkey="hotkeys.edit" :tabIndex
+           v-tooltip.start="i18n('buttonEdit')">
+          <icon name="code"></icon>
+        </a>
         <template v-if="!isRemoved">
-          <tooltip :content="labelEnable" align="start">
-            <a
-              class="btn-ghost"
-              @click="onToggle"
-              :data-hotkey="hotkeys.toggle"
-              :tabIndex>
-              <icon :name="isEnabled ? TOGGLE_ON : TOGGLE_OFF"/>
-            </a>
-          </tooltip>
-          <tooltip
-            :disabled="!canUpdate || script.checking"
-            :content="i18n('updateScript') + ' | ' + i18nUpdateScriptForced"
-            :title="!canUpdate && canUpdateDeps ? i18nUpdateScriptForced : null"
-            v-on="{ contextmenu: (canUpdate || canUpdateDeps) && !script.checking && onUpdate }"
-            align="start">
-            <a
-              class="btn-ghost"
-              @click="onUpdate"
-              :data-hotkey="hotkeys.update"
-              :tabIndex="canUpdate ? tabIndex : -1">
-              <icon name="refresh" :invert.attr="canUpdate === -1 ? '' : null" />
-            </a>
-          </tooltip>
-        </template>
-        <span class="sep"></span>
-        <tooltip :disabled="!description" :content="description" align="start">
-          <a class="btn-ghost" :tabIndex="description ? tabIndex : -1" @click="toggleTip($event.target)">
-            <icon name="info"></icon>
-          </a>
-        </tooltip>
-        <tooltip v-for="([title, url], icon) in urls" :key="icon"
-                 :disabled="!url" :content="title" align="start">
           <a
             class="btn-ghost"
-            v-bind="EXTERNAL_LINK_PROPS"
-            :href="url"
-            :tabIndex="url ? tabIndex : -1">
-            <icon :name="icon"/>
+            v-tooltip.start="labelEnable"
+            @click="onToggle"
+            :data-hotkey="hotkeys.toggle"
+            :tabIndex>
+            <icon :name="isEnabled ? TOGGLE_ON : TOGGLE_OFF"/>
           </a>
-        </tooltip>
+          <a
+            v-if="incognitoAvailable"
+            class="btn-ghost incognito"
+            :class="{ unset: incognito == null }"
+            v-tooltip.start="INCOGNITO_TITLES[incognito ? 1 : (incognito ?? 2) || 0]"
+            @click="emitScript(INCOGNITO)"
+            :data-hotkey="hotkeys[INCOGNITO]"
+            :tabIndex>
+            <IconIncognito v-if="incognito ?? 1" />
+            <IconIncognitoOff v-else />
+          </a>
+          <a
+            class="btn-ghost"
+            :class="{ disabled: !canUpdate || script.checking }"
+            v-tooltip.start="canUpdate && !script.checking
+              && i18n('updateScript') + ' | ' + i18nUpdateScriptForced"
+            :title="!canUpdate && canUpdateDeps ? i18nUpdateScriptForced : null"
+            v-on="{ contextmenu: (canUpdate || canUpdateDeps) && !script.checking && onUpdate }"
+            @click="onUpdate"
+            :data-hotkey="hotkeys.update"
+            :tabIndex="canUpdate ? tabIndex : -1">
+            <icon name="refresh" :invert.attr="canUpdate === -1 ? '' : null" />
+          </a>
+        </template>
+        <span class="sep"></span>
+        <a class="btn-ghost" :class="{ disabled: !description }" v-tooltip.start="description"
+           :tabIndex="description ? tabIndex : -1" @click="toggleTip($event.target)">
+          <icon name="info"></icon>
+        </a>
+        <a
+          v-for="([title, url], icon) in urls" :key="icon"
+          class="btn-ghost"
+          :class="{ disabled: !url }"
+          v-tooltip.start="url && title"
+          v-bind="EXTERNAL_LINK_PROPS"
+          :href="url"
+          :tabIndex="url ? tabIndex : -1">
+          <icon :name="icon"/>
+        </a>
         <!-- Using v-if to actually hide it because FF is slow to apply :not(:empty) CSS -->
         <div class="script-message" v-if="script.message" v-text="script.message"
              :title="script.error"/>
@@ -136,33 +149,47 @@
     </div>
     <div class="script-buttons script-buttons-right">
       <template v-if="canRender">
-        <tooltip :content="i18n('buttonRemove')" align="end" v-if="showRecycle || !isRemoved">
-          <a class="btn-ghost" :class="{ 'btn-danger': isRemoved }" @click="onRemove" :data-hotkey="hotkeys.remove" :tabIndex>
-            <icon name="trash"></icon>
-          </a>
-        </tooltip>
-        <tooltip :content="i18n('buttonRestore')" placement="left" v-if="isRemoved">
-          <a
-            class="btn-ghost"
-            @click="onRestore"
-            :data-hotkey="hotkeys.restore"
-            :tabIndex>
-            <icon name="undo"></icon>
-          </a>
-        </tooltip>
+        <a
+          v-if="showRecycle || !isRemoved"
+          class="btn-ghost"
+          :class="{ 'btn-danger': isRemoved }"
+          v-tooltip.end="i18n('buttonRemove')"
+          @click="onRemove"
+          :data-hotkey="hotkeys.remove"
+          :tabIndex>
+          <icon name="trash"></icon>
+        </a>
+        <a
+          v-if="isRemoved"
+          class="btn-ghost"
+          v-tooltip.left="i18n('buttonRestore')"
+          @click="onRestore"
+          :data-hotkey="hotkeys.restore"
+          :tabIndex>
+          <icon name="undo"></icon>
+        </a>
       </template>
     </div>
   </div>
 </template>
 
 <script>
-import { formatTime, getLocaleString, getScriptHome, getScriptSupportUrl, i18n } from '@/common';
-import { INFERRED, kTag } from '@/common/consts';
-import { EXTERNAL_LINK_PROPS, getActiveElement, showConfirmation } from '@/common/ui';
+import { i18n } from '@/common';
+import { INCOGNITO, INFERRED, kTag, TAB_RECYCLE, TAB_SCRIPTS } from '@/common/consts';
 import { isInput, keyboardService, toggleTip } from '@/common/keyboard';
-import { kDescription, store, TOGGLE_OFF, TOGGLE_ON } from '../utils';
+import { ALL_SITES_TAG, getScriptHome, getScriptSupportUrl, isAllSitesScript } from '@/common/script';
+import { getLocaleString } from '@/common/string';
+import { EXTERNAL_LINK_PROPS, getActiveElement, showConfirmation } from '@/common/ui';
+import { formatTime } from '@/common/util';
+import { kDescription, store } from '../../utils';
+import { hotkeys } from './script-hotkeys';
+import {
+  CLICK_TAG, REMOVE, RESTORE, SCROLL_DELTA, TOGGLE, TOGGLE_OFF, TOGGLE_ON, UPDATE,
+} from './vars';
 
 const itemMargin = 8;
+/** Size that gets the "large" color */
+const LARGE_SCRIPT_BYTES = 1024 * 1024;
 const i18nUpdateScriptForced = i18n('updateScriptForced');
 const visitedRecently = new Set();
 const refreshVisited = () => { store.now = Date.now(); };
@@ -173,43 +200,50 @@ let visitedRecentlyInterval;
 
 <script setup>
 import { computed, ref, watch } from 'vue';
-import Dropdown from 'vueleton/lib/dropdown';
-import Tooltip from 'vueleton/lib/tooltip';
+import { route } from '@/common/router';
+import Dropdown from '@/common/ui/dropdown';
+import { vTooltip } from '@/common/ui/tooltip';
 import Icon from '@/common/ui/icon';
+import IconIncognito from '~icons/mdi/incognito';
+import IconIncognitoOff from '~icons/mdi/incognito-off';
+import { filtersShowAllSites, INCOGNITO_TITLES } from '../../utils';
+import { showHotkeys, viewTable } from './vars';
 
 const props = defineProps([
   'script',
   'visible',
-  'viewTable',
   'focused',
-  'hotkeys',
-  'showHotkeys',
   'showVisit',
   'activeTags',
 ]);
 const emit = defineEmits([
-  'clickTag',
-  'remove',
-  'restore',
-  'scrollDelta',
-  'toggle',
-  'update',
+  CLICK_TAG,
+  INCOGNITO,
+  REMOVE,
+  RESTORE,
+  SCROLL_DELTA,
+  TOGGLE,
+  UPDATE,
 ]);
 const $root = ref();
 const canRender = ref(props.visible);
+const incognito = computed(() => props.script.config[INCOGNITO]);
+const incognitoAvailable = store.incognito;
 const isEnabled = computed(() => props.script.config.enabled);
 const isRemoved = computed(() => props.script.config.removed);
-const showRecycle = computed(() => store.route.paths[0] === TAB_RECYCLE);
+const showRecycle = computed(() => route.paths[0] === TAB_RECYCLE);
 const author = computed(() => {
   const text = props.script.meta.author;
   if (!text) return;
-  const matches = text.match(/^(.*?)\s<(\S*?@\S*?)>$/);
+  const m = text.match(/\s*<([^@<>\s]*@[^>\s]*)>$/);
   return {
-    email: matches && matches[2],
-    name: matches ? matches[1] : text,
+    email: m?.[1] || '',
+    name: m ? text.slice(0, m.index) : text,
   };
 });
-const cache = computed(() => props.script.$cache);
+const cache = computed(() => /**@type{UIScriptCache}*/props.script.$cache);
+/** Total minus settings i.e. code + values + deps, see SIZE_TITLES */
+const isLarge = computed(() => cache.value.sizeNum - cache.value.sizesNum[1] >= LARGE_SCRIPT_BYTES);
 const canUpdate = computed(() => props.script.$canUpdate);
 const notDataUrlRe = /^(?!data:)/;
 const canUpdateDeps = computed(() => {
@@ -245,17 +279,21 @@ const visit = computed(() => {
     title: new Date(time).toLocaleString() + '. ' + i18n('filterLastVisitOrderTooltip'),
   } : {};
 });
-const url = computed(() => `#${isRemoved.value ? TAB_RECYCLE : SCRIPTS}/${props.script.props.id}`);
+const url = computed(() => `#${
+  isRemoved.value ? TAB_RECYCLE : TAB_SCRIPTS
+}/${
+  props.script.props.id
+}`);
 const urls = computed(() => ({
   home: [i18n('buttonHome'), getScriptHome(props.script)],
   question: [i18n('buttonSupport'), getScriptSupportUrl(props.script)],
 }));
 
 const emitScript = event => emit(event, props.script);
-const onRemove = () => emitScript('remove');
-const onRestore = () => emitScript('restore');
-const onTagClick = item => emit('clickTag', item);
-const onToggle = () => emitScript('toggle');
+const onRemove = () => emitScript(REMOVE);
+const onRestore = () => emitScript(RESTORE);
+const onTagClick = item => emit(CLICK_TAG, item);
+const onToggle = () => emitScript(TOGGLE);
 const onUpdate = async evt => {
   evt.preventDefault(); // for contextmenu
   let what = props.script;
@@ -263,7 +301,7 @@ const onUpdate = async evt => {
   || await showConfirmation(i18n('confirmManualUpdate'))) {
     what = [what];
     what.force = evt.type !== 'click';
-    emit('update', what);
+    emit(UPDATE, what);
   }
 };
 /**
@@ -305,13 +343,13 @@ watch(() => props.focused, (value, prevValue) => {
       // focus without scrolling, then scroll smoothly
       $el.focus({ preventScroll: true });
     }
-    emit('scrollDelta', delta);
+    emit(SCROLL_DELTA, delta);
   }
 });
 </script>
 
 <style>
-@import '../utils/dragging.css';
+@import './script-dragging.css';
 
 $rem: 14px;
 // SVG viewport (200px) * .icon width (1rem = 14px) * attenuation factor
@@ -323,6 +361,7 @@ $actionIconSize: calc(2 * $rem);
 
 $nameFontSize: $rem;
 
+$itemBtnW: 30px; /* calc(2 * $rem + 2px) */
 $itemLineHeight: 1.5;
 $itemMargin: 8px;
 $itemPadT: 12px;
@@ -373,10 +412,10 @@ $removedItemHeight: calc(
   }
   &:not(.removed) {
     .script-buttons-left {
-      min-width: 165px;
+      min-width: calc(var(--num-icons) * $itemBtnW);
     }
     .script-buttons-right {
-      min-width: 30px;
+      min-width: $itemBtnW;
       justify-self: end;
     }
   }
@@ -423,14 +462,16 @@ $removedItemHeight: calc(
     a {
       margin-right: 4px;
       cursor: pointer;
-      color: var(--fill-4);
+      color: var(--fill-6);
       &:hover {
-        color: var(--fill-6);
+        text-decoration: underline;
       }
     }
     .active {
-      color: var(--fill-6);
       font-weight: bold;
+    }
+    .all-sites { // after .active and a:hover to keep its color
+      color: var(--all-sites-color, hsl(10, 55%, 40%));
     }
   }
   &-buttons {
@@ -442,9 +483,11 @@ $removedItemHeight: calc(
     @media (prefers-color-scheme: dark) {
       color: hsl(215, 10%, 55%);
     }
-    .disabled {
+    .btn-ghost.disabled {
       color: var(--fill-2);
-      [data-hotkey]::after {
+      cursor: pointer;
+      opacity: 1;
+      &[data-hotkey]::after {
         content: none;
       }
     }
@@ -512,6 +555,10 @@ $removedItemHeight: calc(
   .visit {
     color: var(--fill-8);
   }
+  .size.large {
+    color: var(--warn-color, hsl(30, 90%, 38%));
+    font-weight: 500;
+  }
 }
 
 .hotkeys [data-hotkey] {
@@ -550,34 +597,11 @@ $removedItemHeight: calc(
         display: none !important;
       }
     }
-    // --num-columns is set in tab-installed.vue
+    // --num-columns is set in tab-installed/index.vue
     --w: calc((100% - $itemMargin * (var(--num-columns) - 1)) / var(--num-columns));
     // when searching for text the items are shuffled so we can't use different margins on columns
     // TODO: make `sortedScripts` a computed property that only shows visible scripts?
     justify-content: space-between;
-    &[data-columns="3"]::after { // left-aligning items in the last row
-      width: calc(var(--w) - 1px); // subtracting 1px to match margin of `.script`
-      content: '';
-    }
-    &[data-columns="1"], &[data-columns="3"] {
-      .script:nth-child(even) {
-        background-color: var(--fill-0-5);
-      }
-    }
-    &[data-columns="2"] .script {
-      &:nth-child(4n + 2),
-      &:nth-child(4n + 3) {
-        background-color: var(--fill-0-5);
-      }
-    }
-    &[data-columns="4"] .script {
-      &:nth-child(8n + 2),
-      &:nth-child(8n + 4),
-      &:nth-child(8n + 5),
-      &:nth-child(8n + 7) {
-        background-color: var(--fill-0-5);
-      }
-    }
     .script {
       grid-template-columns:
         auto /* main icons */
@@ -591,7 +615,6 @@ $removedItemHeight: calc(
       margin: -1px 0 0 -1px;
       padding: 0 calc(2 * $itemMargin) 0 $itemMargin;
       border-radius: 0;
-      background: none;
       &:hover::after {
         // using a separate element with z-index higher than a sibling's overlapped border
         content: '';
@@ -677,6 +700,10 @@ $removedItemHeight: calc(
   }
   &[data-show-order] [data-order]::before {
     content: attr(data-order) '. ';
+  }
+  .incognito {
+    width: $itemBtnW;
+    padding: 0 calc(($itemBtnW - 2px/*borders*/ - 16px/*svg*/)/2)
   }
 }
 

@@ -1,5 +1,5 @@
 // eslint-disable-next-line no-restricted-imports
-import { sendMessage } from '@/common';
+import { sendMessage } from '@/common/messaging';
 import { U8_fromBase64 } from '../util';
 
 export * from './util-task';
@@ -10,13 +10,17 @@ export * from './util-task';
 export const elemByTag = (tag, i) => getOwnProp(document::getElementsByTagName(tag), i || 0);
 const {
   TextDecoder: SafeTextDecoder,
+  unescape: safeUnescape,
 } = global;
 const { createElementNS } = document;
 const tdDecode = SafeTextDecoder[PROTO].decode;
 const kTextContent = 'textContent';
-// required in FF to circumvent CSP style-src https://bugzil.la/1706787
+/** Required in FF to circumvent CSP style-src https://bugzil.la/1706787 */
 const setTextContent = describeProperty(Node[PROTO], kTextContent).set;
-const regexpTest = RegExp[PROTO].test; // Deeply unsafe. TODO: remove.
+/** Not using .test() because it internally calls .exec() per the spec */
+const regexpExec = RegExp[PROTO].exec;
+/** Immunize against proto poisoning by userscripts in "content" */
+const nonAsciiRe = setPrototypeOf(/[\x80-\xFF]/, null);
 export const { createObjectURL, revokeObjectURL } = URL;
 
 /**
@@ -55,43 +59,39 @@ export const makeElem = (tag, attrs) => {
 
 export const makeSafeBlob = (data, type) => new SafeBlob([data], { __proto__: null, type });
 
+const stringToBytes = str => {
+  const len = str.length;
+  const bytes = new SafeUint8Array(len);
+  for (let i = 0; i < len; i += 1) {
+    bytes[i] = safeCharCodeAt(str, i);
+  }
+  return bytes;
+};
+
 /**
  * @param {string} raw
- * @param {true | false | typeof Blob | typeof Uint8Array } [isBlob]
- * @param {boolean} [isUserUrl]
- * @return {string|Uint8Array|Blob|string}
+ * @param {?boolean} [isBlob] truthy: blob URL, `false`: data URI, falsy: decoded text
+ * @return {string}
  */
-export const decodeResource = (raw, isBlob, isUserUrl) => {
-  let res;
+export const decodeResource = (raw, isBlob) => {
   const pos = raw::stringIndexOf(',');
-  const mimeType = pos < 0 ? '' : raw::slice(isUserUrl ? 5/*data:*/ : 0, pos);
+  const isData = pos > 0 && raw::slice(0, 5)::toLowerCase() === 'data:';
+  const mimeType = pos < 0 ? '' : raw::slice(isData ? 5/*data:*/ : 0, pos);
   const mimeData = pos < 0 ? raw : raw::slice(pos + 1);
   if (isBlob === false) {
-    return `data:${mimeType};base64,${mimeData}`;
+    return isData ? raw : `data:${mimeType};base64,${mimeData}`;
   }
-  res = !isUserUrl || mimeType::stringIndexOf('base64') >= 0
-    ? safeAtob(mimeData)
-    : mimeData;
-  // TODO: do the check in BG and cache/store the result because safe-guarding all the stuff
-  // regexp picks from an instance internally is inordinately complicated
-  if (/[\x80-\xFF]/::regexpTest(res)) {
-    if (U8_fromBase64) {
-      res = U8_fromBase64(mimeData);
-    } else {
-      const len = res.length;
-      const bytes = new SafeUint8Array(len);
-      for (let i = 0; i < len; i += 1) {
-        bytes[i] = safeCharCodeAt(res, i);
-      }
-      res = bytes;
-    }
-    if (!isBlob) res = new SafeTextDecoder()::tdDecode(res);
+  const isBase64 = !isData || mimeType && mimeType::toLowerCase()::stringIndexOf('base64') >= 0;
+  let bytes, str;
+  if (isBase64 && U8_fromBase64) {
+    bytes = U8_fromBase64(mimeData);
+  } else {
+    str = (isBase64 ? safeAtob : safeUnescape)(mimeData);
+    bytes = nonAsciiRe::regexpExec(str) && stringToBytes(str);
   }
-  if (isBlob && isBlob !== SafeUint8Array) {
-    res = makeSafeBlob(res, mimeType);
-    if (isBlob !== SafeBlob) res = createObjectURL(res);
-  }
-  return res;
+  return isBlob ? createObjectURL(makeSafeBlob(bytes || str, mimeType)) :
+    bytes ? new SafeTextDecoder()::tdDecode(bytes) :
+      str;
 };
 
 /**

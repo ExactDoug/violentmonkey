@@ -1,7 +1,10 @@
-import { keepAlive, leaseBlobUrl, noop, sendTabCmd, string2uint8array } from '@/common';
-import { CHARSET_UTF8, FORM_URLENCODED, UA_PROPS, UPLOAD } from '@/common/consts';
+import { keepAlive, noop } from '@/common';
+import browser from '@/common/browser';
+import { kFileName, kXhrType, UA_PROPS, UPLOAD } from '@/common/consts';
+import { sendTabCmd } from '@/common/messaging';
 import { deepEqual, forEachEntry, forEachValue } from '@/common/object';
 import { kGmDownloadViaApi } from '@/common/options-defaults';
+import { leaseBlobUrl, string2uint8array } from '@/common/util';
 import { initXHR } from '@/offscreen/xhr';
 import { DNR, DNR_ID_XHR, updateSessionRules, xhrRules } from './dnr';
 import downloadViaApi from './download-via-api';
@@ -9,18 +12,16 @@ import { addOwnCommands, addPublicCommands } from './init';
 import callOffscreen from './offscreen';
 import { getOption } from './options';
 import { permissionDownloads } from './permissions';
+import { getCookiesForRequest, kCookie, kSetCookie } from './requests-cookie';
 import {
-  FORBIDDEN_HEADER_RE, kCookie, kRequestHeaders, kSetCookie, requests, toggleHeaderInjector, verify,
+  FORBIDDEN_HEADER_RE, kRequestHeaders, requests, toggleHeaderInjector, verify,
 } from './requests-core';
-import { badges } from './session-data';
 import { getFrameDocIdAsObj, getFrameDocIdFromSrc } from './tabs';
-import { FIREFOX, navUA, navUAD, ua } from './ua';
+import { FIREFOX, navUA, navUAD } from './ua';
 import { vetUrl } from './url';
 
 if (__.MV3) addOwnCommands({
-  XHRNotify: data => {
-    requests[data.id].cb(data);
-  },
+  XHRNotify: data => requests[data.id].cb(data),
 });
 
 addPublicCommands({
@@ -30,35 +31,41 @@ addPublicCommands({
    * @return {Promise<void>}
    */
   HttpRequest(opts, src) {
+    let fileName = opts[kFileName];
     const tabId = src.tab.id;
     const frameId = getFrameDocIdFromSrc(src);
-    const { id, events, [kFileName]: fileName } = opts;
+    const { id, events } = opts;
+    const dl = fileName != null;
+    // browser.downloads API was removed in mobile Firefox 79 and downloads via bg DOM
+    // don't show the SaveAs dialog and either save silently into a random name or do nothing
+    const dlInTab = dl && IS_FIREFOX && FIREFOX >= 79;
+    const dlInApi = dl && !dlInTab && permissionDownloads && getOption(kGmDownloadViaApi);
     const req = requests[id] = /** @type {GMReq.BG} */ {
       id,
       tabId,
+      dl: dlInTab ? 'tab' : dl,
       [kFrameId]: frameId,
-      dl: !!fileName,
+      [kFileName]: fileName,
       frame: getFrameDocIdAsObj(frameId),
     };
-    // 1. downloads via background page DOM are ignored in mobile Firefox
-    // 2. browser.downloads API was removed in mobile Firefox 79
-    const dlInTab = fileName && IS_FIREFOX && FIREFOX >= 79 && ua.mobile;
-    const dlInApi = fileName && !dlInTab && permissionDownloads && getOption(kGmDownloadViaApi);
     /** @param {GMReq.Message.BGAny} res */
-    const cb = res => {
+    const cb = async res => {
       if (!requests[id]) return;
       const { data } = res;
       if (__.MV3 && req.url && data?.finalUrl) {
         data.finalUrl = req.url; // from onBeforeSendHeaders
       }
-      if (res.type === 'load' && dlInTab && data && !data[UPLOAD]
-      && !(res.dl = !frameId || !badges[tabId]?.[INJECT])) {
-        sendTabCmd(tabId, 'Download', [data.response, fileName], { [kFrameId]: 0 });
+      if (dlInTab && res[kFileName]/*added in xhr.js*/) {
+        fileName ||= res[kFileName];
+        if (frameId &&
+          await sendTabCmd(tabId, 'Download', [data, fileName], { frameId: 0 })
+            .catch(console.warn)
+        ) delete res[kFileName];
       }
       if (res.type === 'loadend' && !data?.[UPLOAD]) {
         clearRequest(req);
       }
-      sendTabCmd(tabId, 'HttpRequested', res, req.frame);
+      return sendTabCmd(tabId, 'HttpRequested', res, req.frame);
     };
     const cbError = err => cb({
       id,
@@ -73,8 +80,6 @@ addPublicCommands({
     });
     if (dlInTab) {
       events[0].load = true;
-    } else {
-      req[kFileName] = fileName;
     }
     if (IS_FIREFOX && opts.url instanceof Blob) {
       opts.url = leaseBlobUrl(opts.url);
@@ -110,9 +115,11 @@ const UA_HEADERS = Object.keys(UA_GETTERS);
 async function httpRequest(opts, events, id, req, src) {
   const { tab } = src;
   const { incognito } = tab;
-  const { anonymous, overrideMimeType, [kXhrType]: xhrType } = opts;
+  const { anonymous, cookiePartition, overrideMimeType, [kXhrType]: xhrType } = opts;
+  const partitioned = cookiePartition?.topLevelSite
+    && ((IS_FIREFOX ? 'PartitionKey' : 'getPartitionKey') in browser.cookies);
   const url = vetUrl(opts.url, src.url, true);
-  const vmHeaders = __.MV3 ? [] : {};
+  const vmHeaders = __.MV3 ? [] : { __proto__: null };
   const xhrHeaders = {};
   const xhrProps = {};
   // Firefox can send Blob/ArrayBuffer directly
@@ -124,20 +131,20 @@ async function httpRequest(opts, events, id, req, src) {
   const [body, contentType] = decodeBody(opts.data);
   // Firefox doesn't send cookies, https://github.com/violentmonkey/violentmonkey/issues/606
   // Chrome MV2 & FF need explicit routing of cookies in containers or "spanning" mode incognito
-  const shouldSendCookies = !__.MV3 && !anonymous && (incognito || IS_FIREFOX);
+  const shouldSendCookies = !anonymous && (partitioned || !__.MV3 && (incognito || IS_FIREFOX));
   const uaHeaders = [];
   const kOrigin = 'origin';
   let hasOriginHeader;
   let storeId;
-  if (!__.MV3) {
-    req[kCookie] = !anonymous && !shouldSendCookies;
-    req[kSetCookie] = !anonymous;
+  if (!__.MV3 && !anonymous) {
+    req[kCookie] = new URL(url).origin;
+    if (partitioned) req.cookiePartition = cookiePartition;
   }
   if (contentType) xhrHeaders['Content-Type'] = contentType;
   opts.headers::forEachEntry(([name, value]) => {
     const nameLow = name.toLowerCase();
     const i = UA_HEADERS.indexOf(nameLow);
-    if (i >= 0 && (uaHeaders[i] = true) || FORBIDDEN_HEADER_RE.test(name)) {
+    if (i >= 0 ? uaHeaders[i] = true : FORBIDDEN_HEADER_RE.test(name)) {
       pushHeader(vmHeaders, name, value, nameLow);
       hasOriginHeader ||= nameLow === kOrigin;
     } else {
@@ -152,26 +159,23 @@ async function httpRequest(opts, events, id, req, src) {
   });
   xhrProps[kResponseType] = willStringifyBinaries && 'blob' || xhrType || 'text';
   xhrProps.timeout = Math.max(0, Math.min(0x7FFF_FFFF, opts.timeout)) || 0;
-  if (shouldSendCookies) {
-    for (const store of await browser.cookies.getAllCookieStores()) {
-      if (store.tabIds.includes(tab.id)) {
-        if (IS_FIREFOX ? !store.id.endsWith('-default') : store.id !== '0') {
-          /* Cookie routing. For the main store we rely on the browser.
-           * The ids are hard-coded as `stores` may omit the main store if no such tabs are open. */
-          storeId = req.storeId = store.id;
-        }
-        break;
-      }
+  if (shouldSendCookies) { // Cookie routing. For the main store we rely on the browser.
+    if (IS_FIREFOX) {
+      storeId = (/**@type{browser.tabs.Tab}*/tab).cookieStoreId;
+      if (storeId?.endsWith('-default')) storeId = false;
+    } else if (tab.incognito) {
+      storeId = '1';
     }
-    const now = Date.now() / 1000;
-    const cookies = (await browser.cookies.getAll({
-      url,
-      storeId,
-      ...IS_FIREFOX && { firstPartyDomain: null },
-    })).filter(c => c.session || c.expirationDate > now); // FF reports expired cookies!
-    if (cookies.length) {
-      pushHeader(vmHeaders, kCookie,
-        cookies.map(c => `${c.name}=${c.value};`).join(' '));
+    if (storeId && !__.MV3) {
+      req.storeId = storeId;
+    }
+    // In Firefox onBeforeSendHeaders looks up cookies per hop so redirects get the target's jar
+    if (__.MV3 || !IS_FIREFOX) {
+      const cookies = await getCookiesForRequest(url, storeId, partitioned && cookiePartition);
+      if (cookies?.length) {
+        pushHeader(vmHeaders, kCookie,
+          cookies.map(c => `${c.name}=${c.value};`).join(' '));
+      }
     }
   }
   const xhrUrl = req.xhrUrl = url.split('#', 1)[0] + '#' + id;
@@ -241,7 +245,7 @@ export function clearRequestsByTabId(tabId, frameId) {
   requests::forEachValue(/**@param{GMReq.BG}req*/req => {
     if ((tabId == null || req.tabId === tabId)
     && (!frameId || req[kFrameId] === frameId)
-    && !req[kFileName]/* also aborts dlInTab because the tab is closed or navigated */) {
+    && req.dl !== true/* also aborts dlInTab because the tab is closed or navigated */) {
       abortRequest(req.id);
     }
   });
@@ -267,7 +271,7 @@ function decodeBody([body, type, wasBlob]) {
     body = res;
     type = '';
   } else if (type === 'usp') {
-    type = FORM_URLENCODED + ';' + CHARSET_UTF8;
+    type = 'application/x-www-form-urlencoded;charset=UTF-8';
   } else if (type != null) {
     const res = string2uint8array(undefined, body.slice(body.indexOf(',') + 1));
     if (!wasBlob) {

@@ -1,13 +1,30 @@
 // SAFETY WARNING! Exports used by `injected` must make ::safe() calls and use __proto__:null
+import { makePause } from '.';
+import {
+  BLOB_LIFE, FMT_SIZE_KB_MB, FMT_SIZE_TIGHT, ROUTE_NEW_SCRIPT, TAB_ABOUT, TAB_RECYCLE, TAB_SCRIPTS,
+  TAB_SETTINGS, U8_fromBase64,
+} from './consts';
 
-import { BLOB_LIFE, U8_fromBase64 } from '@/common/consts';
-
-export const i18n = memoize((name, args) => chrome.i18n.getMessage(name, args) || name);
 const HAS_BASE64_RE = /(^|;)\s*base64\s*(;|$)/;
 const NON_ASCII_RE = /[\x80-\xFF]/;
 
+export const makeOptionsDataQuery = (a, b) => ({
+  id: a === TAB_SCRIPTS && (+b || b === ROUTE_NEW_SCRIPT /* fake id to skip data */),
+  num: a === TAB_ABOUT || a === TAB_SETTINGS,
+  sync: true,
+});
+export const makeOptionsTabNumbers = (list1, list2) => ({
+  '': list1.length,
+  [TAB_RECYCLE]: list2.length,
+});
+
+/**
+ * @template {function} T
+ * @param {T} func
+ * @return {T}
+ */
 export function memoize(func) {
-  const cacheMap = /*@__PURE__*/Object.create(null);
+  const cacheMap = Object.create(null);
   function memoized(...args) {
     const key = args.length === 1 ? `${args[0]}` : JSON.stringify(args);
     const res = cacheMap[key];
@@ -18,33 +35,6 @@ export function memoize(func) {
   return __.DEV
     ? Object.defineProperty(memoized, 'name', { value: func.name + ':memoized' })
     : memoized;
-}
-
-export function debounce(func, time) {
-  let startTime;
-  let timer;
-  let callback;
-  time = Math.max(0, +time || 0);
-  function checkTime() {
-    timer = null;
-    if (performance.now() >= startTime) callback();
-    else checkTimer();
-  }
-  function checkTimer() {
-    if (!timer) {
-      const delta = startTime - performance.now();
-      timer = setTimeout(checkTime, delta);
-    }
-  }
-  function debouncedFunction(...args) {
-    startTime = performance.now() + time;
-    callback = () => {
-      callback = null;
-      func.apply(this, args);
-    };
-    checkTimer();
-  }
-  return debouncedFunction;
 }
 
 export function throttle(func, time) {
@@ -58,20 +48,6 @@ export function throttle(func, time) {
     }
   }
   return throttledFunction;
-}
-
-export function noop() {}
-
-export function getUniqId(prefix = 'VM', idSafe) {
-  let res = crypto.getRandomValues(new Uint8Array(12));
-  if (U8_fromBase64) { // minimum_chrome_version>=140, strict_min_version>=133
-    res = res.toBase64({ alphabet: 'base64url', omitPadding: true });
-    if (idSafe) res = res.replaceAll('-', '$');
-  } else {
-    res = btoa(String.fromCharCode(...res));
-    if (idSafe) res = res.replace(/\+/g, '$').replace(/\//g, '_').replace(/=+/, '');
-  }
-  return prefix + res;
 }
 
 /**
@@ -198,88 +174,34 @@ export function formatTime(duration) {
   return `${duration | 0}${unitInfo[0]}`;
 }
 
-export function formatByteLength(len, noBytes) {
-  if (!len) return '';
-  if (len < 1024 && !noBytes) return `${len} B`;
-  if ((len /= 1024) < 1024) return `${Math.round(len)} k`;
-  return `${+(len / 1024).toFixed(1)} M`;
-}
+let fractionDot;
 
-// Used by `injected`
-export function isEmpty(obj) {
-  for (const key in obj) {
-    if (hasOwnProperty(obj, key)) {
-      return false;
+export function formatByteLength(len, opts) {
+  let unit;
+  if (!len) {
+    // empty
+  } else if (len < 1024 && !(opts & FMT_SIZE_TIGHT)) {
+    unit = 'B';
+  } else if ((len /= 1024) < 1024) {
+    len = Math.round(len);
+    unit = 'kB';
+  } else {
+    len = Math.round(len * 10/* 1 fractional digit */ / 1024);
+    if (len % 10) {
+      fractionDot ??= (1.1).toLocaleString(chrome.i18n.getUILanguage()).replace(/\d/g, '') || '.';
+      len = (len / 10 | 0) + fractionDot + (len % 10);
+    } else {
+      len /= 10;
     }
+    unit = 'MB';
   }
-  return true;
+  return unit
+    ? len + (opts & FMT_SIZE_TIGHT ? '' : ' ') + (opts & FMT_SIZE_KB_MB ? unit : unit[0])
+    : '';
 }
 
 export function ensureArray(data) {
   return Array.isArray(data) ? data : [data];
-}
-
-const isDataUriRe = /^data:/i;
-const isHttpOrHttpsRe = /^https?:\/\//i;
-const isLocalUrlRe = regex('i')`^(
-  file:|
-  about:|
-  data:|
-  https?://
-    ([^@\/]*@)?
-    (
-      localhost|
-      127\.0\.0\.1|
-      (192\.168|172\.16|10\.0)\.\d+\.\d+|
-      \[(::1|(fe80|fc00)::[.:0-9a-f]+)\]|
-      [^\/:]+\.(test|example|invalid|localhost)
-    )
-    (:\d+|/|$)
-)`;
-/** Cherry-picked from https://greasyfork.org/en/help/cdns */
-export const isCdnUrlRe = regex('i')`^https://(
-  (\w+-)?cdn(js)?(-\w+)?\.[^\/]+ |
-  bundle\.run |
-  (www\.)?gitcdn\.\w+ |
-  (
-    ajax\.aspnetcdn |
-    apis\.google |
-    apps\.bdimg |
-    caiyunapp |
-    code\.(bdstatic | jquery) |
-    kit\.fontawesome |
-    lib\.baomitu |
-    libs\.baidu |
-    npm\.elemecdn |
-    registry\.npmmirror |
-    static\.(hdslb | yximgs) |
-    uicdn\.toast |
-    unpkg |
-    www\.(gstatic | layuicdn) |
-    \w+\.googleapis
-  )\.com |
-  (
-    bowercdn |
-    craig\.global\.ssl\.fastly
-  )\.net |
-  [^\/.]+\.(
-    github\.(io | com) |
-    zstatic\.net
-  )
-)/`;
-export const isDataUri = /*@__PURE__*/isDataUriRe.test.bind(isDataUriRe);
-export const isValidHttpUrl = url => isHttpOrHttpsRe.test(url) && tryUrl(url);
-export const isRemote = url => url && !isLocalUrlRe.test(decodeURI(url));
-
-/** @returns {string|undefined} */
-export function tryUrl(str, base) {
-  try {
-    if (str ?? base) {
-      return new URL(str, base).href; // throws on invalid urls
-    }
-  } catch (e) {
-    // undefined
-  }
 }
 
 // Used by `injected`
@@ -302,44 +224,10 @@ export function normalizeTag(tag) {
   return tag.replace(/[^\w.-]/g, '');
 }
 
-let keepAliveChain, keepAliveTimer;
-
-/**
- * @template T
- * @param {T} [promise]
- * @return {T | ((v?: any) => void)} original promise or a new promise's resolver
- */
-export function keepAlive(promise) {
-  let res = promise;
-  if (!res) ({ promise, resolve: res } = Promise.withResolvers());
-  const chain = keepAliveChain = keepAliveChain ? keepAliveChain.finally(() => promise) : promise;
-  keepAliveChain.finally(() => {
-    if (keepAliveChain === chain) {
-      clearInterval(keepAliveTimer);
-      keepAliveChain = keepAliveTimer = 0;
-    }
-  });
-  keepAliveTimer ||= setInterval(chrome.runtime.getPlatformInfo, 25e3);
-  return res;
-}
-
 export function leaseBlobUrl(blob) {
   const url = URL.createObjectURL(blob);
   makePause(BLOB_LIFE, url).then(URL.revokeObjectURL);
   return url;
-}
-
-/**
- * @template T
- * @param {number} [ms]
- * @param {T} [arg] - resolved value of the Promise
- * @return {Promise<T>}
- */
-export function makePause(ms, arg) {
-  const res = ms < 0
-    ? Promise.resolve(arg)
-    : new Promise(resolve => setTimeout(resolve, ms, arg));
-  return __.SW && ms > 0 ? keepAlive(res) : res;
 }
 
 /**

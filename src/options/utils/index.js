@@ -1,28 +1,39 @@
 import { reactive, ref } from 'vue';
-import { getScriptsTags, i18n, sendCmdDirectly } from '@/common';
-import { kTag } from '@/common/consts';
+import { i18n, noop } from '@/common';
+import { TAB_SCRIPTS } from '@/common/consts';
+import hookSetting from '@/common/hook-setting';
+import { sendCmdDirectly } from '@/common/messaging';
 import { route } from '@/common/router';
+import { getScriptsTags } from '@/common/script';
+import { insertTextWithUndo } from '@/common/ui/util';
 
-export * from './search';
-
-export const filteredScripts = ref([]);
-export const sortedScripts = ref([]);
-export const store = reactive({
-  route,
-  batch: null,
-  /** Speedup and deflicker initial page load by not rendering an invisible script list */
-  canRenderScripts: [SCRIPTS, TAB_RECYCLE, ''].includes(route.hash),
+export const filtersShowAllSites = ref();
+/**
+ * @typedef {} VMOptionsStore
+ * @prop {?Promise | false} [batch]
+ * @prop {{}} [cache]
+ * @prop {boolean} [downloads]
+ * @prop {boolean} [incognito] - whether incognito is allowed
+ * @prop {number} [isEmpty]
+ * @prop {boolean} [needRefresh] - whether removed scripts need to be filtered from `store.scripts`
+ * @prop {boolean | 'all'} [loaded]
+ * @prop {number} [now]
+ * @prop {{}} [numbers]
+ * @prop {UIScript} [script]
+ * @prop {UIScript[]} scripts
+ * @prop {UIScript[]} removedScripts
+ * @prop {{}[]} [sync]
+ * @prop {?string[]} [tags]
+ * @prop {?string} [title]
+ * @prop {?number} [visited]
+ */
+export const store = /**@type{VMOptionsStore}*/ reactive({
   scripts: [],
   removedScripts: [],
-  /** @type {'all' | boolean} */
-  loaded: false,
-  /** Whether removed scripts need to be filtered from `store.scripts`. */
-  needRefresh: false,
   now: Date.now(),
-  sync: [],
-  title: null,
 });
 
+export const ALL = 'all';
 export const kComment = 'comment';
 export const kInclude = 'include';
 export const kMatch = 'match';
@@ -37,11 +48,9 @@ export const kOrigExclude = 'origExclude';
 export const kOrigExcludeMatch = 'origExcludeMatch';
 export const kOrigInclude = 'origInclude';
 export const kOrigMatch = 'origMatch';
+export const kShowRecycle = 'showRecycle';
 export const kStorageSize = 'storageSize';
 export const kUpdateURL = 'updateURL';
-export const TOGGLE_ON = 'toggle-on';
-export const TOGGLE_OFF = 'toggle-off';
-export const vmZipEntryName = VIOLENTMONKEY.toLowerCase();
 
 // Same order as getSizes and sizesPrefixRe
 export const SIZE_TITLES = [
@@ -51,11 +60,14 @@ export const SIZE_TITLES = [
   '@require',
   '@resource',
 ];
-export const formatSizesStr = str => str
-  .slice(0, -1) // drop space
-  .replace(/\x20/g, '\xA0') // prevent wrapping for big space-separated numbers
-  .replace(/[^B]$/gm, '$&B'); // add B to units e.g.g M -> MB
-
+export const INCOGNITO_TITLES = [
+  /*0*/i18n('toggleIncognitoNot'),
+  /*1*/i18n('toggleIncognitoOnly'),
+  /*?*/i18n('toggleIncognito'),
+];
+const scrollPos = {};
+/** Prevent wrapping for big space-separated numbers */
+export const formatSizesStr = str => str.trim().replace(/\x20/g, '\xA0');
 export let K_SAVE; // deduced from the current CodeMirror keymap
 
 export function inferSaveHotKey(hotkeys) {
@@ -66,36 +78,19 @@ export function inferSaveHotKey(hotkeys) {
   }
 }
 
-export function markRemove(script, removed) {
-  return sendCmdDirectly('MarkRemoved', {
-    id: script.props.id,
-    removed,
-  });
-}
-
-/**
- * @param {UIScript[]} scripts
- */
-export function performSearch(scripts) {
-  const rules = store.search.rules;
-  if (!rules?.length) return;
-  for (const { $cache } of scripts) {
-    let show = 0;
-    for (const { re, negative, scope } of rules) {
-      const res = scope === kTag ? $cache[kTag].some(re.test, re) && 3 :
-        (!scope || scope === 'name') && ($cache.mark = re.exec($cache.name)) && 4 ||
-        (!scope || scope === 'desc') && re.test($cache.desc) && 2 ||
-        (!scope || scope === 'code') && re.test($cache.code) && 1;
-      if (negative ? res : !res) break;
-      if (res > show) show = res;
-    }
-    $cache.show = show;
+export function processScrollTop(remember) {
+  const el = document.scrollingElement;
+  const { paths } = route;
+  const key = paths.length === 1 && (paths[0] || TAB_SCRIPTS);
+  if (key) {
+    if (remember) scrollPos[key] = el.scrollTop;
+    else el.scrollTop = scrollPos[key] || 0;
   }
 }
 
 export async function runInBatch(fn, ...args) {
   try {
-    await (store.batch = fn(...args) || true);
+    await (store.batch = Promise.resolve(fn(...args)).catch(noop));
   } finally {
     store.batch = false;
   }
@@ -105,22 +100,24 @@ export function setLocationHash(hash) {
   location.hash = hash || '';
 }
 
+export function setShowAllSites(val) {
+  filtersShowAllSites.value = val;
+}
+
 export function toggleBoolean(event) {
   const el = /** @type {HTMLTextAreaElement} */ event.target;
-  const { selectionStart: start, selectionEnd: end, value } = el;
+  const end = el.selectionEnd;
   // Ignoring double-clicks outside of <textarea>
-  const toggled = end && { false: 'true', true: 'false' }[value.slice(start, end)];
-  // FF can't run execCommand on textarea, https://bugzil.la/1220696#c24
-  if (toggled && !document.execCommand('insertText', false, toggled)) {
-    el.value = value.slice(0, start) + toggled + value.slice(end);
-    el.setSelectionRange(start + toggled.length, start + toggled.length);
-    el.dispatchEvent(new Event('input'));
-    el.onblur = () => el.dispatchEvent(new Event('change'));
-  }
+  const value = end && el.value.slice(el.selectionStart, end);
+  const toggled = value === 'false' ? 'true' : value === 'true' ? 'false' : '';
+  if (toggled) insertTextWithUndo(el, toggled);
 }
 
 export async function updateTags() {
-  store.tags = store.loaded !== 'all'
+  store.tags = store.loaded !== ALL
     ? await sendCmdDirectly('GetTags')
     : getScriptsTags(store.scripts);
 }
+
+if (!__.TEST) hookSetting('filters.showAllSites', setShowAllSites);
+else setShowAllSites(true);

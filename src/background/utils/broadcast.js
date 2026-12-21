@@ -1,11 +1,12 @@
-import { makePause } from '@/common';
+import { makePause, promiseResolvers } from '@/common';
 import { sendCmd } from '@/common/messaging';
 import { broadcaster } from '@/common/messaging-sw';
 import { incognitoAllowed, inIncognitoContext, init } from './init';
+import { pMSG } from './session-data';
 
 export default __.SW ? broadcastCmd : sendCmd;
-export const S_MSG_IN = 'msg' + (inIncognitoContext ? '' : 'i');
-export const S_MSG_OUT = 'msg' + (inIncognitoContext ? 'i' : '');
+export const S_MSG_IN = pMSG + (inIncognitoContext ? '' : 'i');
+export const S_MSG_OUT = pMSG + (inIncognitoContext ? 'i' : '');
 const ACK = true;
 const apiSession = __.SW && chrome.storage.session;
 let chain = __.SW && Promise.resolve();
@@ -20,7 +21,7 @@ if (__.SW) init.then(() => incognitoAllowed &&
       if (val > 0) {
         incomingLen = val;
         incomingStr = '';
-      } else if ((incomingStr += val) && (!incomingLen || incomingStr.length === incomingLen)) {
+      } else if ((incomingStr += val, !incomingLen || incomingStr.length === incomingLen)) {
         broadcaster.postMessage(JSON.parse(incomingStr));
         incomingLen = 0;
         incomingStr = '';
@@ -31,10 +32,10 @@ if (__.SW) init.then(() => incognitoAllowed &&
     }
   }));
 
-function broadcastCmd(cmd, data) {
+function broadcastCmd(cmd, data, split = true) {
   data = { cmd, data };
   broadcaster.postMessage(data);
-  if (incognitoAllowed) chain = chain.finally(() => broadcastToSplit(data));
+  if (split && incognitoAllowed) chain = chain.finally(() => broadcastToSplit(data));
 }
 
 async function broadcastToSplit(msg) {
@@ -53,7 +54,7 @@ async function broadcastToSplit(msg) {
 }
 
 async function send(key, val) {
-  const p = Promise.withResolvers();
+  const p = promiseResolvers();
   resolveAck = p.resolve;
   await apiSession.set({ [key]: val });
   return Promise.race([p.promise, makePause(100)]);

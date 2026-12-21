@@ -1,8 +1,7 @@
 <template>
-  <div class="tab-about mb-2c">
-    <h1 class="mt-0 mr-1c">
-      <span v-text="name"></span>
-      <small v-text="`v${version}`"></small>
+  <div class="tab tab-about mb-2c">
+    <h1 class="mt-0">
+      <div>{{MAIN}} <small v-text="DETAILS" style="opacity: .5"/></div>
     </h1>
     <p v-text="i18n('extDescription')"></p>
     <div>
@@ -23,11 +22,13 @@
 
 <script setup>
 import { i18n } from '@/common';
+import browser from '@/common/browser';
 import { VM_HOME } from '@/common/consts';
+import { extensionManifest } from '@/common/consts-ext';
 import { EXTERNAL_LINK_PROPS } from '@/common/ui';
 
-const name = extensionManifest.name;
-const version = __.VM_VER;
+const MAIN = `${extensionManifest.name} ${__.VM_VER}`;
+const DETAILS = __.MV3 ? 'MV3' + __.VM_VER_COMMIT : __.VM_VER_COMMIT.slice(1);
 const language = browser.i18n.getUILanguage();
 const GITHUB = 'https://github.com/violentmonkey/violentmonkey/';
 const LINKS = {
@@ -39,10 +40,12 @@ const LINKS = {
 </script>
 
 <style>
-.current {
-  color: green;
-  @media (prefers-color-scheme: dark) {
-    color: greenyellow;
+.tab-about {
+  .current {
+    color: green;
+    @media (prefers-color-scheme: dark) {
+      color: greenyellow;
+    }
   }
 }
 </style>
