@@ -39,11 +39,18 @@ function rebrandString(str) {
 }
 
 /**
+ * A run of characters that can appear in a URL: printable ASCII except the
+ * delimiters `"<>`. Not `\S`, because Japanese and Chinese have no spaces
+ * between words, so prose next to a link would be taken for part of it.
+ */
+const URL_CHARS = '[!#-;=?-~]*';
+
+/**
  * Guard against a future upstream string that embeds the capitalized name in a
  * URL, which a blind replace would turn into a broken link.
  */
 function assertUrlsIntact(before, where) {
-  const bad = before.match(new RegExp(`\\S*${upstreamName}\\S*`, 'g'))
+  const bad = before.match(new RegExp(URL_CHARS + upstreamName + URL_CHARS, 'g'))
     ?.filter(token => /^(?:https?:|www\.)|\.(?:io|com|net|org)\b|\//.test(token));
   if (bad?.length) {
     throw new Error(
