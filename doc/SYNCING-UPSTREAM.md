@@ -21,6 +21,8 @@ The complete fork delta against upstream is:
 | `.gitattributes` | new | Forces LF; prevents the CRLF phantom-diff failure |
 | `src/resources/icon{,-beta}.{png,svg}` | replaced | Exact logo |
 | `src/resources/icon-small.png` | new | Square monogram for sizes < 128px (see below) |
+| `test/common/brand.test.js` | new | Tests for the rename and its link guard |
+| `CLAUDE.md`, `PLAN.md` | new | Brief for agents, and the fork's status |
 | `gulpfile.js` | ~30 lines | Wires `rebrand` into `dev`/`build`/`watch`; small-icon source in `createIcons` |
 | `.gitignore` | 2 lines | `.worktrees/`, `/dev-resources/` |
 
@@ -49,31 +51,58 @@ at 16px) and check the result at true size, including the grayscale `b` variants
 
 ## Doing a sync
 
+Base the branch on a release **tag**, not on the moving tip of `upstream/master`, so the
+build can be reproduced. Then merge `master` into it, which re-applies the delta above:
+
 ```sh
 git fetch upstream --tags
-git worktree add .worktrees/upstream-sync -b chore/sync-upstream-<ver> upstream/master
+git worktree add .worktrees/upstream-sync -b chore/sync-upstream-<ver> v<ver>
 cd .worktrees/upstream-sync
+git merge --no-commit --no-ff master
+git checkout v<ver> -- package.json     # expect a version conflict; keep upstream's side
+git diff --cached --stat v<ver>         # must list only the files in the table above
+git commit
 ```
 
-Re-apply the delta above onto the fresh upstream tree (cherry-pick the branding commit from
-the previous sync branch, or copy the files listed in the table), then:
+Then install and build:
 
 ```sh
-corepack pnpm install
+corepack pnpm install --frozen-lockfile
 corepack pnpm build          # MV2  -> dist/       (Firefox)
 corepack pnpm build:mv3      # MV3  -> dist-mv3/   (Chrome / Edge)
 ```
 
-Verify the rebrand took (see "Verifying" below), then merge back to `master`.
+Commit before the final build: the version label includes the commit. Verify the build (see
+"Verifying a build"), push, and open the PR **on this fork**. In a fork, `gh` can pick
+upstream, so always name the repository:
+
+```sh
+gh pr create --draft --repo ExactDoug/violentmonkey --base master
+```
+
+**Stable or beta.** Upstream marks beta versions as prereleases on GitHub, and `package.json`
+has a `beta` field. Moving the fork from a stable release to a beta is the owner's decision,
+so say so in the PR. A beta build is named "Exact Scripts BETA", because upstream hardcodes
+the suffix.
+
+**After the merge:**
+
+- Copy `dist-mv3/` and `dist/` out of the worktree before removing it. They are ignored by
+  git, so `git worktree remove` deletes them without a warning.
+- Expect up to two failed runs on `master`: CI at its "Upload to Transifex" step, and the
+  "Upload translations to Transifex" workflow. Both need upstream's Transifex token, which
+  this fork doesn't have. In the CI run, check that "Test & Build" passed.
 
 ## Toolchain
 
-Upstream requires **Node >= 24** and **pnpm** (enforced by `preinstall: only-allow pnpm`).
+Upstream asks for **Node >= 25** (`engines` in `package.json`) and **pnpm** (enforced by
+`preinstall: only-allow pnpm`). pnpm did not enforce the Node version for v2.50.7: install,
+tests and both builds passed on Node 24.20 as well as on Node 26 in CI.
 `npm install` or `yarn install` will be rejected, and running one anyway corrupts
 `pnpm-lock.yaml`.
 
 ```sh
-nvm use 24
+nvm use 24                   # or newer
 corepack enable
 corepack pnpm install
 ```
@@ -104,6 +133,38 @@ Without this, scripts are listed in the dashboard but never run. This is a Chrom
 platform requirement, not a bug — every MV3 userscript manager (Tampermonkey included)
 needs it.
 
+## Loading a new build
+
+An unpacked extension's ID comes from the path of the folder it was loaded from, and its
+scripts and settings belong to that ID. Loading from another folder, or from another spelling
+of the same path (`\\wsl$\...` and `\\wsl.localhost\...` are different), gives an extension
+with no scripts. So replace the files in place:
+
+1. In Settings, use **Export to zip** to back up the scripts.
+2. In the extension's **Details**, note the folder it was loaded from.
+3. Keep a copy of the old build, then put the new one in that same folder:
+   ```sh
+   cp -a dist-mv3 dist-mv3-<old>
+   rsync -a --delete dist-mv3-<new>/ dist-mv3/
+   ```
+4. Click **Reload** on the existing card. Don't remove it or use "Load unpacked".
+5. Check the two permissions above, the version, and that every script is still there.
+
+Don't replace the files before the backup: the browser picks them up the next time it starts.
+
+## MCP pairing
+
+Agent access over MCP needs v2.50.1 or later, and v2.50.4 or later to remember the paired
+server. The branding does not affect it. This comes from reading v2.50.7 and
+`@violentmonkey/mcp` 0.4.0:
+
+- The background script watches for a tab opening `https://violentmonkey.github.io/mcp_connect*`
+  and takes the port and token from the address. It uses no extension ID,
+  `externally_connectable` or content script.
+- The server accepts any browser extension's origin, not one particular ID.
+- Site access must be "On all sites", or the extension doesn't see that page.
+- A store copy of Violentmonkey in the same browser watches for the same page, so turn it off.
+
 ## Verifying a build
 
 ```sh
@@ -119,7 +180,9 @@ node -e "const m=require('./dist-mv3/manifest.json');
 ```
 
 `scripts/brand.js` fails the build if upstream ever puts the capitalized product name
-inside a URL, which a blind replace would turn into a dead link.
+inside a URL, which a blind replace would turn into a dead link. If it fires, look at the
+string first: in v2.50.7 it fired on Japanese prose that merely touched a link, because
+Japanese has no spaces between words. The guard now matches only characters a URL can contain.
 
 ## What we deliberately do *not* rebrand
 
